@@ -2361,6 +2361,26 @@ try {
 - Both frontend modes serve the table. A prerendered site mounts it from its sitemap, and an app
   sets `AppConfig.Legal`, see "Frontend server". `LegalConfig.Paths` lists the exact paths a
   configuration registers, so a server can keep another route off them.
+- `LegalConfig.Origin` is for a server that serves no legal page, such as an app behind a landing
+  site. With it every Location is `Origin + /<code>/<page>`, and `/<code>/<page>` for each
+  configured language and page, `terms` with `Terms` only, is a redirect to the same page there.
+  Empty keeps the relative Location and leaves the locale forms to the site. The origin takes the
+  rules of `envconf.Loader.URL`: `http` or `https`, a host, no credentials, query or fragment. A
+  path is refused too, since the target is the origin plus a fixed path, and a trailing slash is
+  dropped. The host is ASCII, an IDN as punycode. An error says what is wrong and never quotes the
+  value. The target is built from the origin, the fixed table and a configured code, so the
+  request path, the query, `Host`, `X-Forwarded-Host`, `Referer`, the cookie value and the header
+  text never reach it, and no open redirect follows. Every answer is a 302 with `no-store`. A 301
+  would let a browser keep a target that depends on the language order, and a later move of the
+  landing site would not reach it.
+- No hook wraps the handler. Inside the frontend server the redirects run through the chain of
+  every other route, which `AppConfig.Legal` makes unnecessary, and a server of its own passes
+  `wrap` to `HandleLegal`. An outer mux that answers an unclean path on its own sends its 307
+  without the security headers, so the redirects belong in the server's chain and not behind a
+  second mux.
+- `legalLinks` and `GovueFooter` take the same origin as an optional argument and `legalOrigin`
+  prop. `legalOrigin(raw)` applies the rules above in TypeScript and throws on a value that breaks
+  them, without quoting it.
 - The Vue package gives `legalRouteDefs(pages)` for the route table, `legalRoutes(pages)` with
   one record per page and language shaped like a vue-router record, `legalPath` and
   `legalLinks`. govue does not depend on vue-router. `GovueLegalPage` is the shell: skip link,
@@ -2875,7 +2895,10 @@ try {
     every legal path is a route of the app. `Terms` is opt in as there, so `/agb` answers
     `index.html` until the site sets it. The language is chosen like on a prerendered site, and
     the embedded `Config` is the app's own language setting, since `Config.Language` stays
-    refused.
+    refused. With `Legal.Origin` set the redirects lead to a landing site, every Location is
+    absolute and the locale forms `/de/imprint` and the rest redirect there too, so the app has
+    no legal route at all. The same chain, rate limit, log and metrics apply, see "Legal pages".
+    `New` refuses a reserved prefix over a locale form, such as `/en/` with an origin.
   - The redirects sit on a mux of their own, like the reserved prefixes, because `HandleLegal`
     registers each path without a method and a `GET /` fallback on the same mux would make
     `ServeMux` panic. They sit behind the path check and the security headers and take the rate

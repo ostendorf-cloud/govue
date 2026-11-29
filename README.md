@@ -398,6 +398,22 @@ the cookie, then `Accept-Language`, then the default.
 App: &frontend.AppConfig{Legal: &language.LegalConfig{Terms: true}},
 ```
 
+An app with no legal pages of its own, such as a service behind a landing site, sets `Origin`. Every
+`Location` is absolute then, and the locale forms `/de/imprint`, `/en/privacy` and the rest
+redirect to the landing site too. The redirects run through the server's own chain, so they carry
+the security headers and take the rate limit. The footer links the same origin with `legalOrigin`.
+
+```go
+App: &frontend.AppConfig{Legal: &language.LegalConfig{Origin: "https://example.com"}},
+```
+
+```vue
+<GovueFooter :legal="['imprint', 'privacy']" legal-origin="https://example.com" />
+```
+
+`Origin` is `http` or `https` with a host and nothing else, no credentials, path, query or fragment,
+and an error never quotes it. `LegalConfig.Paths()` lists every path the redirects own.
+
 ### Legal pages
 
 govue gives the structure of the imprint, privacy and terms pages, never their text. A site adds
