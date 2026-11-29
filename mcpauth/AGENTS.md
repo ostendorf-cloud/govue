@@ -27,7 +27,8 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
   still passes. Never describe it as a limit on guesses. A valid token never spends from it.
 - The Origin check runs before the token is read and spends nothing.
 - An error of `New` names the field and never quotes a value.
-- `Audit` returns the recorder's own error. The product rolls its change back on it.
+- `Audit` returns the recorder's own error. The product rolls its change back on it. It refuses a
+  nil recorder and, with `ErrInvalid`, a token with no ID or owner, and records nothing.
 
 ## Tests
 
