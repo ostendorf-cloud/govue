@@ -33,6 +33,7 @@ export type {
   RequestOptions,
   SignInCredentials,
   SignInOptions,
+  UploadOptions,
 } from './api/client'
 // The bearer mode of a native app: the token storage contract and its default.
 export { createMemoryTokenStorage } from './api/tokenStorage'
@@ -134,6 +135,8 @@ export { default as GovueDialog } from './components/GovueDialog.vue'
 export { default as GovueEmptyState } from './components/GovueEmptyState.vue'
 export { default as GovueErrorState } from './components/GovueErrorState.vue'
 export { default as GovueField } from './components/GovueField.vue'
+export { default as GovueFileInput } from './components/GovueFileInput.vue'
+export type { FileRejection } from './components/fileInput'
 export { default as GovueFooter } from './components/GovueFooter.vue'
 export type { FooterLink } from './components/GovueFooter.vue'
 export { default as GovueHeader } from './components/GovueHeader.vue'

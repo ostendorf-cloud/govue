@@ -27,6 +27,12 @@ const de: MessageTree = {
     field: {
       required: '(Pflichtfeld)',
     },
+    fileInput: {
+      accepted: 'Erlaubt: {types}.',
+      maxSize: 'Maximale Größe: {size}.',
+      wrongType: 'Dieser Dateityp ist nicht erlaubt.',
+      tooLarge: 'Die Datei ist zu groß. Die maximale Größe ist {size}.',
+    },
     footer: {
       label: 'Fußbereich',
     },

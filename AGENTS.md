@@ -18,10 +18,12 @@ repeated here.
 - `docs/concepts/govue.md` holds the design and the reasoning behind it. Read it before adding
   a package.
 - `web/` holds the token contract, the example themes, the `useTheme` composable, the API
-  client (`createClient`, exported from `web/src/index.ts`), the overlay and feedback components
+  client (`createClient`, exported from `web/src/index.ts`, with `upload` for a file or a
+  `FormData`), the overlay and feedback components
   (`GovueDialog`, `GovueConfirmDialog`, `GovueToastHost`, `GovueEmptyState`, `GovueErrorState`)
   with `useToasts`, the form input components (`GovueField`, `GovueInput`, `GovueSelect`,
-  `GovueCheckbox`, `GovueSwitch`, `GovueTextarea`, `GovueButton`) with `useForm`, and the layout
+  `GovueCheckbox`, `GovueSwitch`, `GovueTextarea`, `GovueFileInput`, `GovueButton`) with
+  `useForm`, and the layout
   components (`GovuePage`, `GovueHeader`, `GovueFooter`, `GovueNav`, `GovueSkipLink`,
   `GovueCard`, `GovueBadge`, `GovueSkeleton`), `GovueThemeSwitch` (with a `compact` icon
   variant of about 142px, named by mode, same radio group, and a `cycle` button of 44px that

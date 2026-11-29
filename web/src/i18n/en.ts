@@ -27,6 +27,12 @@ const en: MessageTree = {
     field: {
       required: '(required)',
     },
+    fileInput: {
+      accepted: 'Accepted: {types}.',
+      maxSize: 'Maximum size: {size}.',
+      wrongType: 'This file type is not accepted.',
+      tooLarge: 'This file is too large. The maximum size is {size}.',
+    },
     footer: {
       label: 'Footer',
     },
