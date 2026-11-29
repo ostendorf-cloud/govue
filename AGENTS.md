@@ -108,9 +108,11 @@ repeated here.
   a page of the sitemap, and refuses a source that is already a route or fails the path rules.
   `Config.ThemeColorDark` writes one `theme-color` tag per mode through
   `favicon.Icons.WithDarkThemeColor`, ahead of the boot script, which pins both tags to a
-  stored mode, so the hash never depends on a colour. `Config.Analytics` counts page views:
-  `Middleware` around the mux and `NotModified` on each page handler, so a 200 or a 304 of a
-  page counts by its pattern and nothing else counts. The frontend registers
+  stored mode, so the hash never depends on a colour. `Config.ThemeColorRoutes` gives a sitemap
+  page a pair of its own through `themeboot.WithPath` and `Icons.LinksFor`, both colours
+  required, a key that is no page refused, app mode refusing the field. `Config.Analytics`
+  counts page views: `Middleware` around the mux and `NotModified` on each page handler, so a
+  200 or a 304 of a page counts by its pattern and nothing else counts. The frontend registers
   `analytics_views_dropped_total` on its own metrics, and `Run` closes the client.
   `Config.DevAPIProxy` forwards `/api/` to a loopback or single label host for a compose stack,
   only with `Config.Development`, which the package never reads from the environment. Without

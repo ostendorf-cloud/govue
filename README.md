@@ -474,6 +474,13 @@ What govue does:
   `theme-color` meta tag right ahead of the boot script, on every page and so in every language.
   `icons.WithDarkThemeColor("#0b1f1c")` writes one `theme-color` tag per mode, and the boot
   script pins both to the colour of a stored mode.
+- A page with its own bar colour: `icons.WithRouteThemeColors` takes a `favicon.ThemeColors`
+  pair, light and dark, per page path, and `themeboot.WithPath("/de/imprint")` makes `Shell`,
+  `Inject` and `InjectStatic` write that page. `icons.LinksFor(path)` is the markup of one
+  page, and `Links()` for a path without an entry. `frontend.Config.ThemeColorRoutes` does it
+  per sitemap page. Both colours are required. The favicon files and the touch icon stay the
+  site's for every page, and a page that carries its own `theme-color` tag is still refused. The
+  tags apply to a full page load, a client side navigation keeps the tags of the loaded page.
   The links are root absolute, so the frontend build must copy `web/public` to the root of the
   served files. `Shell` panics when it is built, at startup, for a page without a head element
   or one that already carries icon links or a `theme-color` tag, because either would serve no
