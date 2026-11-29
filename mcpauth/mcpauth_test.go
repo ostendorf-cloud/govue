@@ -710,6 +710,31 @@ func TestAudit(t *testing.T) {
 		}
 	})
 
+	t.Run("a token with no id or no owner is refused and nothing is recorded", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name  string
+			token mcpauth.Token
+		}{
+			{name: "zero token", token: mcpauth.Token{}},
+			{name: "no id", token: mcpauth.Token{Owner: "user-1"}},
+			{name: "no owner", token: mcpauth.Token{ID: "tok-7"}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				rec := &recorder{}
+				err := mcpauth.Audit(rec, tc.token)(t.Context(), "create_edge", "edge-1")
+				if !errors.Is(err, mcpauth.ErrInvalid) {
+					t.Fatalf("hook error = %v, want ErrInvalid", err)
+				}
+				if len(rec.pending) != 0 {
+					t.Fatalf("entries = %+v, want none", rec.pending)
+				}
+			})
+		}
+	})
+
 	t.Run("a guard wired without a recorder refuses every change", func(t *testing.T) {
 		t.Parallel()
 		if err := mcpauth.Audit(nil, tok)(t.Context(), "create_edge", "edge-1"); err == nil {

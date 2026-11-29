@@ -3787,7 +3787,8 @@ tool, no rule body and no list of scopes. Issue 294 is the origin.
   every other write, so the entry and the change commit together. An error from the hook must
   reach the change and roll it back. The entry holds the token id, the owner, the action and the
   subject, never a secret or a hash, because the guard has neither after the mint. A nil
-  recorder gives a hook that fails every call.
+  recorder gives a hook that fails every call, and so does a token with no id or no owner, with
+  `ErrInvalid`, because an entry that names nobody accounts for nothing.
 
 Not in the package: the MCP protocol and its transport, the tools, the per account budget of
 grants, the migration of an existing token table and switching calbridge to it. Each follows

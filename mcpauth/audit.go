@@ -6,6 +6,7 @@ package mcpauth
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // AuditEntry is one change a token made. It holds no secret and no hash,
@@ -40,11 +41,16 @@ var errNoRecorder = errors.New("mcpauth: no audit recorder")
 // the product returns it from the transaction and the change rolls back.
 //
 // A nil rec gives a hook that always fails. An audit that silently does
-// nothing is worse than a change that is refused.
+// nothing is worse than a change that is refused. A token with no ID or no
+// Owner, such as the zero Token, gives a hook that fails with ErrInvalid:
+// an entry that names nobody accounts for nothing.
 func Audit(rec Recorder, t Token) func(ctx context.Context, action, subject string) error {
 	return func(ctx context.Context, action, subject string) error {
 		if rec == nil {
 			return errNoRecorder
+		}
+		if t.ID == "" || t.Owner == "" {
+			return fmt.Errorf("mcpauth: audit: %w", ErrInvalid)
 		}
 		return rec.Record(ctx, AuditEntry{TokenID: t.ID, Owner: t.Owner, Action: action, Subject: subject})
 	}

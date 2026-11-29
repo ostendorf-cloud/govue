@@ -64,8 +64,8 @@ const maxPrefix = 16
 // fails any other way is an infrastructure fault and is logged.
 var ErrNotFound = errors.New("mcpauth: token not found")
 
-// ErrInvalid is a Mint call the guard refuses: no owner, no scope or no
-// lifetime.
+// ErrInvalid is a call the guard refuses: a Mint with no owner, no scope or no
+// lifetime, and an audit hook of a token with no id or no owner.
 var ErrInvalid = errors.New("mcpauth: invalid token request")
 
 // Scope is what a token may do. The names belong to the product, such as
