@@ -23,6 +23,24 @@
 // times its size once encoded. A visitor's address goes in Message.ReplyTo,
 // never in From.
 //
+// MailboxKey folds the spellings of one mailbox into one key, to recognise a
+// second sign up with a variant of an address. The key is for comparing and
+// counting only: a message goes to the address as given, and Build never
+// folds. The key is the address in lower case. For the domains below, a "+tag"
+// at the end of the local part and every dot of the local part are removed as
+// well. Every other domain keeps its local part, because the same spelling can
+// be two mailboxes at another provider. The list and its sources:
+//
+//   - gmail.com, dots: Gmail Help article 7436150,
+//     https://support.google.com/mail/answer/7436150, "Emails sent to any
+//     dotted version of your address will only go to you".
+//   - gmail.com, plus tags: Gmail Help article 12096, section "Use Gmail
+//     aliases", https://support.google.com/mail/answer/12096.
+//
+// googlemail.com is not on the list, and neither is a Google Workspace domain
+// on its own name, where dots change the address. A provider joins the list
+// with a source for each rule it folds.
+//
 // SMTP connects to one submission server. By default it requires STARTTLS
 // (port 587) and refuses a server without it before any credential leaves.
 // ImplicitTLS (port 465) is an option, Plain is for a local test sink and
