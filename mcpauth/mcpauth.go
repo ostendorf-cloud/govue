@@ -21,7 +21,11 @@
 //  2. A request with no usable token gets one 401. A missing header, a second
 //     Authorization header, a malformed secret, an unknown, a revoked and an
 //     expired token are the same bytes. Every such failure spends from the
-//     budget of the client address, and an empty budget gives 429.
+//     budget of the client address, and an empty budget gives 429. The budget
+//     is spent after the store lookup. An address with an empty budget still
+//     costs one lookup per request, and a correct secret from it still passes.
+//     The budget turns a 401 into a 429 and limits the noise. The 256 bit
+//     secret is what protects a token.
 //  3. A valid token spends from its own call budget, if one is set, and an
 //     empty budget gives 429. Nothing else is limited here.
 //
@@ -111,6 +115,10 @@ type Store interface {
 	// because a request carries a token and no account. It returns the row
 	// whatever its state and ErrNotFound when no token has that hash. The
 	// guard decides with Token.Usable.
+	//
+	// Any other error answers 401 like a failed check, spends from the
+	// failure budget and is logged unchanged, so an adapter error must not
+	// carry the hash.
 	FindByHash(ctx context.Context, hash []byte) (Token, error)
 	// Revoke sets the revocation time once. A token that is already revoked,
 	// and one the caller may not touch, both report ErrNotFound.
@@ -128,12 +136,17 @@ type Config struct {
 	// secret scanner recognise one. It is 1 to 16 letters, digits and
 	// underscores.
 	Prefix string
-	// FailedAttempts limits the failed token checks per client address.
-	// Required: an endpoint with no limit on guesses is not offered. A valid
-	// token spends nothing from it.
+	// FailedAttempts is the failure budget per client address. A failed token
+	// check spends from it after the store lookup, and an empty budget turns
+	// the 401 into a 429. It does not limit guesses or lookups: an address
+	// with an empty budget still costs one lookup per request, and a correct
+	// secret from it still passes. It limits the noise, and the 256 bit
+	// secret is what protects a token. Required. A valid token spends
+	// nothing from it.
 	FailedAttempts *ratelimit.Limiter
 	// ClientIP resolves the address FailedAttempts keys on. Nil trusts no
-	// proxy.
+	// proxy, so a product behind a reverse proxy must set it, otherwise
+	// every client shares one failure budget.
 	ClientIP *clientip.Resolver
 	// Calls limits the requests of one token, keyed by Token.ID. Nil sets no
 	// limit. A limit per account or per tool is the product's own use of
@@ -176,7 +189,7 @@ func New(cfg Config) (*Guard, error) {
 	case cfg.Logger == nil:
 		return nil, errors.New("mcpauth: Logger is required")
 	case cfg.FailedAttempts == nil:
-		return nil, errors.New("mcpauth: FailedAttempts is required, an endpoint with no limit on guesses is not offered")
+		return nil, errors.New("mcpauth: FailedAttempts is required, a guard with no failure budget is not offered")
 	case !validPrefix(cfg.Prefix):
 		return nil, errors.New("mcpauth: Prefix must be 1 to 16 letters, digits and underscores")
 	}

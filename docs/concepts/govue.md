@@ -3757,9 +3757,14 @@ tool, no rule body and no list of scopes. Issue 294 is the origin.
   the operator learns the fault. This hides a database outage as an authentication failure, and
   the log is the place to see it.
 - Failed attempts. Each failure spends one from a `ratelimit.Limiter` keyed by the client
-  address, resolved by `clientip`. An empty budget answers 429 with `Retry-After`. A valid token
-  spends nothing, so a person is not locked out by an address that guesses. `FailedAttempts` is
-  required, because an endpoint with no limit on guesses is not offered.
+  address, resolved by `clientip`. The budget is spent after the store lookup. An empty budget
+  turns the 401 into a 429 with `Retry-After` and nothing more: an address with an empty budget
+  still costs one lookup per request, and a correct secret from it still passes. So the budget
+  limits the noise and is no limit on guesses or lookups. The 256 bit secret is what protects a
+  token. A valid token spends nothing, so a person is not locked out by an address that guesses.
+  A store error counts as a failure too. `FailedAttempts` is required, because a guard with no
+  failure budget is not offered. With a nil `Config.ClientIP` no proxy is trusted, so a product
+  behind a reverse proxy sets it, otherwise every client shares one budget.
 - Calls per token. `Config.Calls` is an optional limiter keyed by the token id. A budget per
   account or per tool is the product's own use of `ratelimit` and not part of the guard. The
   per token limit is the one addition over what calbridge built, asked for by issue 294.
@@ -3864,6 +3869,11 @@ as the product's own change.
   their own, `RPOpaqueOrigins`, matched by exact string comparison and checked against the
   prefixes it knows, `android:apk-key-hash:` among them. Next step: decide when the first
   Android app needs it, probably as a separate `Config` field that feeds `RPOpaqueOrigins`.
+- Whether `mcpauth` skips the store lookup when the failure budget of an address is empty.
+  Today it does not, so an address with an empty budget costs one lookup per request and a
+  correct secret from it still passes. Skipping the lookup would stop guessing from that address
+  for good, but it would lock out valid tokens behind a shared address, a proxy or a NAT. Undecided.
+  The owner decides.
 - What the first version supports for configuration beyond the environment. Nothing reads the
   environment by itself today, and whether that stays absolute is open. The owner decides.
 

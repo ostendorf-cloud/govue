@@ -22,7 +22,9 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
 - The store sees a hash, never the secret. The guard never logs a secret, a hash or a header.
 - Every failed token check gives the same 401 bytes. A new refusal must not tell a revoked token
   from an unknown one, by body, header or timing of a lookup.
-- A failure spends from the client address budget. A valid token never does.
+- A failure spends from the client address budget after the store lookup. The budget turns a 401
+  into a 429 and limits the noise: an empty budget still costs a lookup and a correct secret
+  still passes. Never describe it as a limit on guesses. A valid token never spends from it.
 - The Origin check runs before the token is read and spends nothing.
 - An error of `New` names the field and never quotes a value.
 - `Audit` returns the recorder's own error. The product rolls its change back on it.

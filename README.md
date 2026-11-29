@@ -24,8 +24,9 @@ Two halves, one repository, one version:
   its default mail body follow the page language, English and German built in.
   Signed, single use proof of work challenges that slow bots down, with no cookie and nothing
   stored about a visitor (`pow`).
-  The guard in front of an MCP endpoint: API tokens stored as a hash, the Origin check, a limit
-  on failed guesses and on calls per token, and an audit hook (`mcpauth`, see
+  The guard in front of an MCP endpoint: API tokens stored as a hash, the Origin check, a
+  failure budget per client address and a limit on calls per token, and an audit hook (`mcpauth`,
+  see
   [MCP endpoint guard](#mcp-endpoint-guard)).
   Every package is importable on its own.
 - A Vue package with components and a design token contract, so an application themes itself by
@@ -603,8 +604,12 @@ secret, token, err := guard.Mint(ctx, mcpauth.Token{Owner: userID, Name: "laptop
 - A request with no Origin header passes. One with an Origin not on the list answers 403 before
   any token is read. The list is the same rule as `LegalConfig.Origin`, and `null` is refused.
 - A missing, malformed, unknown, revoked or expired token gets one identical 401. Each failure
-  spends from the budget of the client address, and an empty budget answers 429 with
-  `Retry-After`. A valid token spends nothing from it.
+  spends from the budget of the client address after the store lookup, and an empty budget
+  answers 429 with `Retry-After`. The budget limits the noise, not the guesses: an address with an
+  empty budget still costs one lookup per request, and a correct secret from it still passes. The
+  256 bit secret is what protects a token. A valid token spends nothing from the budget.
+- A product behind a reverse proxy sets `Config.ClientIP`. With `nil` the guard trusts no proxy,
+  so every client shares one failure budget.
 - The handler reads the token with `mcpauth.FromContext`, checks `guard.Allows(token, need)` and
   answers a shortfall itself. `Config.Covers` sets whether one scope includes another.
 - `mcpauth.Audit(recorder, token)` returns the hook a change calls inside its transaction. A

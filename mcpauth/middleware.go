@@ -41,9 +41,9 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 
 		token, ok := g.authenticate(r)
 		if !ok {
-			// A failure costs the client address, so a guess costs the
-			// guesser. An empty budget says so instead of 401, and it says
-			// nothing about the token either way.
+			// A failure, a store error included, costs the client address.
+			// The lookup has already run, so an empty budget only turns the
+			// 401 into a 429, and it says nothing about the token either way.
 			if allowed, wait := g.failures.Take(clientip.Key(g.clientIP.Resolve(r))); !allowed {
 				api.WriteError(w, r, api.TooManyRequests(wait))
 				return
