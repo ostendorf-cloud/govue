@@ -424,7 +424,9 @@ func (s *site) loadPage(build fs.FS, loc, wantOrigin string, opts []themeboot.Op
 	}
 
 	name := strings.Join(segments, "/") + "/index.html"
-	f, err := loadHTML(build, name, opts)
+	// The page gets the theme colour pair of its own path, if it has one.
+	pageOpts := append(slices.Clone(opts), themeboot.WithPath(p))
+	f, err := loadHTML(build, name, pageOpts)
 	if err != nil {
 		return page{}, fmt.Errorf("frontend: loc %q: page %s: %w", loc, name, err)
 	}
@@ -449,6 +451,28 @@ func plainSegment(seg string) bool {
 	return strings.IndexFunc(seg, func(r rune) bool {
 		return unicode.IsControl(r) || unicode.IsSpace(r) || r == unicode.ReplacementChar
 	}) < 0
+}
+
+// checkThemeColorRoutes requires every key of Config.ThemeColorRoutes to be
+// the path of a page of the sitemap, so a typo or a route of another language
+// fails startup instead of leaving a page on the site pair. A refused key is
+// never quoted, the error gives the count.
+func (s *site) checkThemeColorRoutes(routes map[string]favicon.ThemeColors) error {
+	known := make(map[string]bool, len(s.pages))
+	for _, p := range s.pages {
+		known[p.path] = true
+	}
+	unknown := 0
+	for route := range routes {
+		if !known[route] {
+			unknown++
+		}
+	}
+	if unknown > 0 {
+		return fmt.Errorf("frontend: Config.ThemeColorRoutes: %d of %d keys are no page of %s (the values are not shown)",
+			unknown, len(routes), sitemapFile)
+	}
+	return nil
 }
 
 // checkLegal requires the imprint and the privacy page in every language

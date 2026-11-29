@@ -98,6 +98,25 @@ type Config struct {
 	// theme-color tag per mode, and the boot script pins both to the colour
 	// of a stored mode. Empty keeps one tag for both modes.
 	ThemeColorDark string
+	// ThemeColorRoutes gives single pages a theme colour pair of their own,
+	// for a page whose header and footer take another ground than the rest of
+	// the site. The key is the decoded path of a page of the sitemap, in one
+	// language, such as /de/profile/ada, exactly as the sitemap lists it: the
+	// same route in another language needs its own entry. A key that is no
+	// page of the sitemap is refused, a 404 page has no entry and takes the
+	// site pair. Both colours of an entry are required, #rgb or #rrggbb, and
+	// the page carries one theme-color tag per mode with them, even when the
+	// site itself has one colour. Every page without an entry carries the
+	// site pair of ThemeColor and ThemeColorDark. The favicon files and the
+	// touch icon stay the same for every page: ThemeColor only ever sets the
+	// theme-color tag, so a route pair changes no icon. A page that carries a
+	// theme-color tag of its own is refused as before. The tags are written
+	// into the prerendered document, so they apply to a page the browser
+	// loads from the server. A site that navigates in the browser keeps the
+	// tags of the page it was loaded with. Refused in app mode, where one
+	// index.html answers every route. Empty means no page has a pair of its
+	// own.
+	ThemeColorRoutes map[string]favicon.ThemeColors
 	// ThemeBoot holds the options of the theme boot script, such as
 	// themeboot.WithStorageKey or themeboot.WithDefaultMode for a site
 	// that prerenders a pinned mode. The hash in script-src follows them.
@@ -241,13 +260,25 @@ func New(cfg Config) (*Server, error) {
 			problems = append(problems, fmt.Errorf("frontend: Config.ThemeColorDark: %w", err))
 		}
 	}
+	if len(cfg.ThemeColorRoutes) > 0 {
+		icons, err = icons.WithRouteThemeColors(cfg.ThemeColorRoutes)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("frontend: Config.ThemeColorRoutes: %w", err))
+		}
+	}
 	if err := errors.Join(problems...); err != nil {
 		return nil, err
 	}
 
-	opts := append(append([]themeboot.Option(nil), cfg.ThemeBoot...), themeboot.WithFavicon(icons))
+	// A WithPath in ThemeBoot must not reach the 404 pages: they take the site
+	// pair, and loadPage sets the path of each sitemap page itself.
+	opts := append(append([]themeboot.Option(nil), cfg.ThemeBoot...),
+		themeboot.WithFavicon(icons), themeboot.WithPath(""))
 	s, err := loadSite(cfg.Build, codes, def, opts, publicFiles, cfg.ServeSourceMaps)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkThemeColorRoutes(cfg.ThemeColorRoutes); err != nil {
 		return nil, err
 	}
 	redirect, err := language.Redirect(cfg.Language)

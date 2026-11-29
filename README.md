@@ -479,6 +479,13 @@ What govue does:
   or one that already carries icon links or a `theme-color` tag, because either would serve no
   icons or serve them twice. `Inject` stays total and returns such a page unchanged, so
   `CheckPages` is the guarantee. A server that renders its own page calls `icons.Links()`.
+- A page with its own bar colour: `icons.WithRouteThemeColors` takes a `favicon.ThemeColors`
+  pair, light and dark, per page path, and `themeboot.WithPath("/de/imprint")` makes `Shell`,
+  `Inject` and `InjectStatic` write that page. `icons.LinksFor(path)` is the markup of one
+  page, and `Links()` for a path without an entry. `frontend.Config.ThemeColorRoutes` does it
+  per sitemap page. Both colours are required. The favicon files and the touch icon stay the
+  site's for every page, and a page that carries its own `theme-color` tag is still refused. The
+  tags apply to a full page load, a client side navigation keeps the tags of the loaded page.
 - `favicon.CheckPages` is the check a site's own test suite calls on its prerendered pages, and
   `favicon.CheckPage` checks one page. Each reads only the head, the way a browser does:
   comments, script and textarea content do not count, and an unterminated comment runs to the

@@ -1975,6 +1975,27 @@ try {
   that mode's colour, system gives each tag its own colour back, so the browser follows the
   system again. The boot script is inline and imports nothing, so it holds a small copy of the
   same step, and a Vitest test runs both on the same page and compares the tags.
+- A page may carry a pair of its own. `favicon.Icons.WithRouteThemeColors` takes a pair, light
+  and dark, per page path, and `themeboot.WithPath` tells `Shell`, `Inject` and `InjectStatic`
+  which page they write. `Icons.LinksFor(path)` is the markup of one page: the pair of the
+  entry as two tagged `theme-color` tags, or exactly `Links()` for a path without an entry.
+  The option keeps the signatures of `Shell` and `Inject` as they are, because a changed
+  signature breaks every consumer. The path changes neither the script nor `themeboot.Hash`,
+  since the colours live in the tags.
+  - Both colours of an entry are required, so a page with its own colour always has one tag per
+    mode, also on a site whose own colour is one tag. A half pair would leave a mode without a
+    colour.
+  - A refused colour is counted and never quoted, like every configuration value.
+  - The favicon files and the touch icon stay the same for every page. The theme colour is a
+    meta tag and not a part of any icon file, so "the favicon colour" has no separate value.
+    Pages with their own pair keep the site's icons, and per page icons are out of scope.
+  - A page that carries a `theme-color` tag or icon links of its own is still refused, with or
+    without an entry. The tags are written in one place only.
+  - The constraint: the tags sit in the prerendered document, so they apply to a full document
+    load. A client side navigation changes the view and leaves the head of the loaded page, so
+    the bar keeps the colour of the page that was loaded. A site that rewrites the tags itself
+    after a navigation must set `data-govue-color` to the new colour too, or the next mode
+    change restores the old one through `pinThemeColor`.
 
 ### The header and the navigation
 
@@ -2666,6 +2687,15 @@ try {
   modes. With `Config.ThemeColorDark` it is the light colour, and every page carries one tag
   per mode, which the boot script pins to a stored mode, see "The theme switch and its boot
   script". An invalid dark colour is refused, by field and never by value.
+- A page with its own bar colour: `Config.ThemeColorRoutes` maps the path of a sitemap page to a
+  `favicon.ThemeColors` pair, `Light` and `Dark`, both required. The key is the exact decoded
+  path the sitemap lists for one language, such as `/de/imprint`, so a page in another language
+  has its own entry. A page without an entry and every 404 page carry the site pair. `New`
+  refuses a key that is no page of the sitemap, by count and never by value, and a bad colour
+  with `favicon.ErrThemeColor`. The favicon files, the touch icon and the boot script hash stay
+  the same for every page. The tags apply to a full document load only, see "The theme switch
+  and its boot script" for what a client side navigation does. Per page favicons are not part
+  of it.
 - Migration of a site's prerender. `frontend` writes the head markup itself, so a page that
   already carries it is refused. Before a site moves its pages into the frontend image, its
   prerender stops writing:
@@ -2900,8 +2930,10 @@ try {
   - `Config.Language`, `Config.Redirects` and `Config.Analytics` belong to the prerendered site
     and are refused in app mode. A redirect needs a page of the sitemap. Page views by route
     pattern would count every path of the app as the one pattern of the fallback, `GET /`, so a
-    view would say nothing. `ThemeColorDark` without `ThemeColor` and `Config.ThemeBoot` without
-    `AppConfig.ThemeBoot` are refused too, so no option is silently dropped.
+    view would say nothing. `ThemeColorDark` without `ThemeColor`, `Config.ThemeBoot` without
+    `AppConfig.ThemeBoot` and `Config.ThemeColorRoutes` are refused too, so no option is
+    silently dropped. One `index.html` answers every route, so a route has no document of its
+    own to carry a pair.
   - `AppConfig.Legal`, a `language.LegalConfig`, serves the legal aliases of "Legal pages" in app
     mode: the table of `language.HandleLegal`, with the same 302, `no-store`, `Vary` and 405 as
     on a prerendered site. The app's own router serves the pages they lead to, `/de/imprint` and
