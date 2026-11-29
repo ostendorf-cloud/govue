@@ -29,7 +29,9 @@
 // Cache-Control: no-store and Vary: Accept-Language, Cookie.
 //
 // HandleLegal registers the redirects of the legal pages, such as /imprint
-// and /impressum, with the same language choice. See its documentation.
+// and /impressum, with the same language choice. With LegalConfig.Origin the
+// Location is absolute and the locale forms redirect to that origin too. See
+// its documentation.
 //
 // The package imports no other govue package.
 package language

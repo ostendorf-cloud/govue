@@ -446,6 +446,169 @@ func TestLegalConfig_Paths(t *testing.T) {
 	}
 }
 
+func TestHandleLegal_originMakesTheLocationAbsolute(t *testing.T) {
+	t.Parallel()
+	cfg := language.LegalConfig{Terms: true, Origin: "https://example.com"}
+	mux := legalMux(t, cfg)
+	for _, tt := range []struct{ path, accept, want string }{
+		{"/imprint", "", "https://example.com/de/imprint"},
+		{"/imprint", "en", "https://example.com/en/imprint"},
+		{"/privacy/", "en", "https://example.com/en/privacy"},
+		{"/terms", "en", "https://example.com/en/terms"},
+		{"/impressum", "en", "https://example.com/de/imprint"},
+		{"/datenschutz", "en", "https://example.com/de/privacy"},
+		{"/datenschutzerklaerung", "", "https://example.com/de/privacy"},
+		{"/agb", "en", "https://example.com/de/terms"},
+		{"/agb/", "", "https://example.com/de/terms"},
+		// The locale forms follow neither the cookie nor the header.
+		{"/en/imprint", "de", "https://example.com/en/imprint"},
+		{"/de/imprint", "en", "https://example.com/de/imprint"},
+		{"/en/privacy/", "", "https://example.com/en/privacy"},
+		{"/de/terms", "en", "https://example.com/de/terms"},
+		{"/en/terms/", "de", "https://example.com/en/terms"},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			req := newReq(method, tt.path)
+			if tt.accept != "" {
+				req.Header.Set("Accept-Language", tt.accept)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusFound || rec.Header().Get("Location") != tt.want {
+				t.Errorf("%s %s: %d to %q, want 302 to %q", method, tt.path, rec.Code, rec.Header().Get("Location"), tt.want)
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("%s %s: Cache-Control = %q", method, tt.path, rec.Header().Get("Cache-Control"))
+			}
+		}
+	}
+}
+
+func TestHandleLegal_originLocaleForms(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		cfg  language.LegalConfig
+		want []string
+	}{
+		{"default languages, no terms", language.LegalConfig{Origin: "https://a.example"}, []string{
+			"/imprint", "/privacy", "/impressum", "/datenschutz", "/datenschutzerklaerung",
+			"/de/imprint", "/en/imprint", "/de/privacy", "/en/privacy",
+		}},
+		{"three languages and terms", language.LegalConfig{
+			Config: language.Config{Languages: []string{"de", "en", "fr"}}, Terms: true, Origin: "https://a.example",
+		}, []string{
+			"/imprint", "/privacy", "/terms", "/impressum", "/datenschutz", "/datenschutzerklaerung", "/agb",
+			"/de/imprint", "/en/imprint", "/fr/imprint", "/de/privacy", "/en/privacy", "/fr/privacy",
+			"/de/terms", "/en/terms", "/fr/terms",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			paths, err := tt.cfg.Paths()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(paths) != len(tt.want) {
+				t.Errorf("Paths = %v, want %d entries %v", paths, len(tt.want), tt.want)
+			}
+			got := registeredPaths(t, tt.cfg, tt.want)
+			if len(got) != len(tt.want) {
+				t.Errorf("registered %v, want %v", got, tt.want)
+			}
+		})
+	}
+	// Without an origin the locale forms are not owned.
+	if got := registeredPaths(t, language.LegalConfig{Terms: true}, []string{"/de/imprint", "/en/privacy", "/en/terms"}); len(got) != 0 {
+		t.Errorf("locale forms without Origin: %v", got)
+	}
+}
+
+func TestHandleLegal_originNeverTakesRequestInput(t *testing.T) {
+	t.Parallel()
+	mux := legalMux(t, language.LegalConfig{Terms: true, Origin: "https://example.com/"})
+	for _, path := range []string{"/imprint", "/en/imprint", "/agb"} {
+		req := newReq(http.MethodGet, path+"?next=https://evil.example/x&lang=//evil.example")
+		req.Host = "evil.example"
+		req.Header.Set("Accept-Language", "en, //evil.example;q=0.9")
+		req.Header.Set("Cookie", "lang=https://evil.example")
+		req.Header.Set("X-Forwarded-Host", "evil.example")
+		req.Header.Set("Referer", "https://evil.example/")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		loc := rec.Header().Get("Location")
+		if !strings.HasPrefix(loc, "https://example.com/") || strings.Contains(loc, "evil") || strings.Contains(loc, "?") {
+			t.Errorf("%s: Location = %q", path, loc)
+		}
+	}
+}
+
+func TestHandleLegal_originMethods(t *testing.T) {
+	t.Parallel()
+	mux := legalMux(t, language.LegalConfig{Origin: "https://example.com"})
+	for _, path := range []string{"/imprint", "/en/imprint", "/impressum/"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, newReq(http.MethodPost, path))
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" || rec.Header().Get("Location") != "" {
+			t.Errorf("POST %s: %d, Allow %q, Location %q", path, rec.Code, rec.Header().Get("Allow"), rec.Header().Get("Location"))
+		}
+	}
+}
+
+func TestLegalConfig_Origin(t *testing.T) {
+	t.Parallel()
+	valid := map[string]string{
+		"https://example.com":      "https://example.com",
+		"https://example.com/":     "https://example.com",
+		"http://localhost:5173":    "http://localhost:5173",
+		"http://localhost:5173/":   "http://localhost:5173",
+		"https://www.example.com":  "https://www.example.com",
+		"https://xn--bcher-kva.de": "https://xn--bcher-kva.de",
+		"http://[::1]:8080":        "http://[::1]:8080",
+	}
+	for raw, want := range valid {
+		cfg := language.LegalConfig{Origin: raw}
+		mux := legalMux(t, cfg)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, newReq(http.MethodGet, "/impressum"))
+		if got := rec.Header().Get("Location"); got != want+"/de/imprint" {
+			t.Errorf("Origin %q: Location = %q, want %q", raw, got, want+"/de/imprint")
+		}
+	}
+	invalid := []string{
+		"example.com", "//example.com", "/imprint", "ftp://example.com", "javascript:alert(1)", "https:example.com",
+		"https://", "https:///x", "http://:80",
+		"https://user@example.com", "https://user:secret-4711@example.com", "https://:secret-4711@example.com",
+		"https://example.com?x=1", "https://example.com/?", "https://example.com#frag-4711","https://example.com/#",
+		"https://example.com/path", "https://example.com/path/", "https://example.com//", "https://example.com/%2f",
+		"https://example.com:", "https://example.com:port", "https://example.com:99999x",
+		"https://exämple.com", "https://example.com\\evil.example", "https://exa mple.com", "https://example.com%2eevil.example",
+		"https://example.com\n", " https://example.com", "https://example.com\x00", "https://%65xample.com",
+		"HTTPS://example.com\r\nX: y",
+	}
+	for _, raw := range invalid {
+		cfg := language.LegalConfig{Origin: raw}
+		mux := http.NewServeMux()
+		err := language.HandleLegal(mux, cfg, nil)
+		if !errors.Is(err, language.ErrConfig) {
+			t.Errorf("Origin %q: HandleLegal error = %v, want ErrConfig", raw, err)
+			continue
+		}
+		if _, perr := cfg.Paths(); !errors.Is(perr, language.ErrConfig) {
+			t.Errorf("Origin %q: Paths error = %v, want ErrConfig", raw, perr)
+		}
+		for _, secret := range []string{"secret-4711", "example.com", "evil", "frag-4711", "alert"} {
+			if strings.Contains(raw, secret) && strings.Contains(err.Error(), secret) {
+				t.Errorf("Origin %q: the error quotes %q: %v", raw, secret, err)
+			}
+		}
+		if _, pattern := mux.Handler(newReq(http.MethodGet, "/imprint")); pattern != "" {
+			t.Errorf("Origin %q: an invalid config registered %q", raw, pattern)
+		}
+	}
+}
+
 func TestLegalConfig_PathsRefusesAnInvalidConfig(t *testing.T) {
 	t.Parallel()
 	for name, cfg := range map[string]language.LegalConfig{
