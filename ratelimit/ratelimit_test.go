@@ -207,6 +207,17 @@ func TestPeek(t *testing.T) {
 			},
 		},
 		{
+			name:  "peeking a fully refilled key sweeps nothing",
+			burst: 2, per: time.Minute, maxKeys: 10,
+			steps: []step{
+				{0, true, "a", true, 0, 1},
+				{0, true, "b", true, 0, 2},
+				{2 * time.Minute, false, "a", true, 0, 2},
+				{0, false, "b", true, 0, 2},
+				{0, false, "c", true, 0, 2},
+			},
+		},
+		{
 			name:  "a clock step backwards never reads as a free token",
 			burst: 1, per: time.Minute, maxKeys: 10,
 			steps: []step{
