@@ -393,3 +393,67 @@ func TestHandleLegal_methodBoundCatchAllPanics(t *testing.T) {
 		t.Fatalf("HandleLegal behind a method-less catch-all: %v", err)
 	}
 }
+
+// registeredPaths returns the candidates HandleLegal registered on a mux, found
+// by asking the mux for each one.
+func registeredPaths(t *testing.T, cfg language.LegalConfig, candidates []string) []string {
+	t.Helper()
+	mux := http.NewServeMux()
+	if err := language.HandleLegal(mux, cfg, nil); err != nil {
+		t.Fatalf("HandleLegal: %v", err)
+	}
+	var got []string
+	for _, p := range candidates {
+		if _, pattern := mux.Handler(newReq(http.MethodGet, p)); pattern != "" {
+			got = append(got, p)
+		}
+	}
+	return got
+}
+
+func TestLegalConfig_Paths(t *testing.T) {
+	t.Parallel()
+	candidates := []string{
+		"/imprint", "/privacy", "/terms", "/impressum", "/datenschutz", "/datenschutzerklaerung", "/agb", "/other",
+	}
+	tests := []struct {
+		name string
+		cfg  language.LegalConfig
+		want []string
+	}{
+		{"without terms", language.LegalConfig{}, []string{
+			"/imprint", "/privacy", "/impressum", "/datenschutz", "/datenschutzerklaerung",
+		}},
+		{"with terms", language.LegalConfig{Terms: true}, []string{
+			"/imprint", "/privacy", "/terms", "/impressum", "/datenschutz", "/datenschutzerklaerung", "/agb",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tt.cfg.Paths()
+			if err != nil {
+				t.Fatalf("Paths: %v", err)
+			}
+			if strings.Join(got, " ") != strings.Join(tt.want, " ") {
+				t.Fatalf("Paths = %v, want %v", got, tt.want)
+			}
+			// Paths names what HandleLegal registers and nothing else.
+			if reg := registeredPaths(t, tt.cfg, candidates); strings.Join(reg, " ") != strings.Join(got, " ") {
+				t.Fatalf("HandleLegal registered %v, Paths says %v", reg, got)
+			}
+		})
+	}
+}
+
+func TestLegalConfig_PathsRefusesAnInvalidConfig(t *testing.T) {
+	t.Parallel()
+	for name, cfg := range map[string]language.LegalConfig{
+		"no German": {Config: language.Config{Languages: []string{"en"}, Default: "en"}},
+		"bad code":  {Config: language.Config{Languages: []string{"de", "../x"}}},
+	} {
+		if paths, err := cfg.Paths(); !errors.Is(err, language.ErrConfig) || paths != nil {
+			t.Errorf("%s: Paths = %v, %v, want nil and ErrConfig", name, paths, err)
+		}
+	}
+}

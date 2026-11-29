@@ -81,20 +81,14 @@ type LegalConfig struct {
 // cfg is invalid. It panics like ServeMux.Handle when a path is registered
 // already or conflicts as above.
 func HandleLegal(mux *http.ServeMux, cfg LegalConfig, wrap func(http.Handler) http.Handler) error {
-	rd, err := newRedirector(cfg.Config)
+	rd, err := cfg.redirector()
 	if err != nil {
 		return err
-	}
-	if !slices.Contains(rd.languages, legalDefault) {
-		return fmt.Errorf("%w: the legal pages need the language %q for the German aliases", ErrConfig, legalDefault)
 	}
 	if wrap == nil {
 		wrap = func(next http.Handler) http.Handler { return next }
 	}
-	for _, route := range legalRoutes {
-		if route.terms && !cfg.Terms {
-			continue
-		}
+	for _, route := range cfg.routes() {
 		h := wrap(&legalRedirect{rd: rd, page: route.page, lang: route.lang})
 		for _, p := range []string{route.path, route.path + "/{$}"} {
 			mux.Handle("GET "+p, h)
@@ -102,6 +96,46 @@ func HandleLegal(mux *http.ServeMux, cfg LegalConfig, wrap func(http.Handler) ht
 		}
 	}
 	return nil
+}
+
+// Paths returns the exact path of every redirect HandleLegal registers for
+// cfg, such as /imprint and /agb, without the trailing slash form. A site
+// uses it to keep another route off these paths. It returns an error wrapping
+// ErrConfig when cfg is invalid, the same error HandleLegal returns.
+func (c LegalConfig) Paths() ([]string, error) {
+	if _, err := c.redirector(); err != nil {
+		return nil, err
+	}
+	routes := c.routes()
+	paths := make([]string, len(routes))
+	for i, route := range routes {
+		paths[i] = route.path
+	}
+	return paths, nil
+}
+
+// redirector validates c and returns the language choice of its redirects.
+func (c LegalConfig) redirector() (*redirector, error) {
+	rd, err := newRedirector(c.Config)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(rd.languages, legalDefault) {
+		return nil, fmt.Errorf("%w: the legal pages need the language %q for the German aliases", ErrConfig, legalDefault)
+	}
+	return rd, nil
+}
+
+// routes returns the redirects c asks for, in registration order.
+func (c LegalConfig) routes() []legalRoute {
+	var out []legalRoute
+	for _, route := range legalRoutes {
+		if route.terms && !c.Terms {
+			continue
+		}
+		out = append(out, route)
+	}
+	return out
 }
 
 // legalRedirect answers one path of the set.
