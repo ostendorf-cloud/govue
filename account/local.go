@@ -68,8 +68,8 @@ type ServiceConfig struct {
 	// EndSessions ends every session of the account with this id, in
 	// whatever session store the application runs, for example with
 	// session.Manager.EndAll and any device sessions as well.
-	// [Service.ChangePassword] calls it after the new password is stored.
-	// Required: a password change that leaves the old sessions alive does
+	// [Service.ChangePassword] calls it after the new password is stored, and
+	// [Service.EndSessions] calls it on request. Required: a password change that leaves the old sessions alive does
 	// not lock out whoever knew the old password.
 	EndSessions func(ctx context.Context, accountID string) error
 

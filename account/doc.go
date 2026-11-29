@@ -111,6 +111,27 @@
 // when the change may not have happened. Every session of the account ends
 // with it, the caller's own included, and the handler starts none.
 //
+// # Steps behind a session
+//
+// A page behind a session, such as an account page, needs the password again
+// for a sensitive step. [Service.VerifyPassword] checks it for an [Identity]
+// after one Argon2id derivation, also for an unknown account, and answers
+// [ErrInvalidCredentials] for every refusal. [ErrHashingBusy] and a store
+// failure stay their own errors. [Service.HasPassword] says whether the
+// account has a password at all. [Service.EndSessions] runs the EndSessions
+// callback with its timeout and returns its error as it is, never
+// [ErrSessionsNotEnded].
+//
+// These checks tell a right password from a wrong one, so they need a budget
+// per account, which the client address alone cannot give. [WrongPasswordKey]
+// is the key of that budget in a [ratelimit.Limiter], the hex SHA-256 of a
+// domain separator and the account id. [HandlerConfig.AccountLimiter] applies
+// it to the password change: the handler peeks the key before it derives,
+// answers 429 with Retry-After when the account is over its budget and takes
+// a token only after a wrong password. A right password spends nothing. Nil
+// means no per account limit. A page that checks the same password in other
+// routes uses the same limiter and key, so all of them share one budget.
+//
 // # Known devices
 //
 // An application often caps all attempts at one login, from any client, to

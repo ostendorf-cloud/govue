@@ -225,7 +225,11 @@ repeated here.
   package cannot reach. `KnownDevices` is optional and off by default: a signed device cookie
   that lets a known browser skip the consumer's per login `Ceiling`. It needs no store method,
   the HMAC covers the password hash. It is a cookie, so a change to what it holds is a change to
-  every consumer's privacy text.
+  every consumer's privacy text. For a page behind a session `Service` has `VerifyPassword`,
+  `HasPassword` and `EndSessions`, none of which touches `Store`. `WrongPasswordKey` is the one
+  key of the wrong password budget, and `HandlerConfig.AccountLimiter` applies it to
+  `ChangePassword`: peek before the derivation, take only after a wrong password, nil is off.
+  `oidc.Login.Link` (cookie `lk`, omitted when false) marks a link login, a zero value a sign in.
 - `passkey` holds WebAuthn passkeys next to the password and TOTP login: `Config`, the five
   method `Store`, the single use `ChallengeStore` with a bounded in memory default, and the JSON
   handlers. It imports `account` for `Identity` only and never `session`. Its `StartSession` has

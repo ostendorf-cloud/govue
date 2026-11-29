@@ -35,6 +35,13 @@
 // Nothing here imports the session package. A [Login] is a plain value, and an
 // application that signs it some other way is free to.
 //
+// [Login.Link] marks a login that links the provider identity to an account
+// that already has a session, instead of signing anyone in. Its cookie name is
+// "lk" and it is left out when false, so a sign in writes the same cookie as
+// before and a cookie written before the field existed reads as a sign in. It
+// holds no account id: whoever finishes the link takes the account from the
+// session of the request.
+//
 // # The two handlers
 //
 // [NewHandlers] is the whole flow already assembled: [Handlers.Login] starts a
