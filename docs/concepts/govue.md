@@ -2367,7 +2367,8 @@ try {
   Empty keeps the relative Location and leaves the locale forms to the site. The origin takes the
   rules of `envconf.Loader.URL`: `http` or `https`, a host, no credentials, query or fragment. A
   path is refused too, since the target is the origin plus a fixed path, and a trailing slash is
-  dropped. The host is ASCII, an IDN as punycode. An error says what is wrong and never quotes the
+  dropped. The host is ASCII, an IDN as punycode, in lower case, and a host that ends in a number
+  is a plain dotted quad. A port is 1 to 65535. An error says what is wrong and never quotes the
   value. The target is built from the origin, the fixed table and a configured code, so the
   request path, the query, `Host`, `X-Forwarded-Host`, `Referer`, the cookie value and the header
   text never reach it, and no open redirect follows. Every answer is a 302 with `no-store`. A 301

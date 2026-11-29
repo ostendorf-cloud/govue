@@ -6,8 +6,10 @@ package language
 import (
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -180,10 +182,12 @@ func (c LegalConfig) plan() (*legalPlan, error) {
 // legalPages lists the pages of the set, in the order of legalRoutes.
 var legalPages = []string{"imprint", "privacy", "terms"}
 
-// legalOrigin returns raw as scheme://host[:port] with no trailing slash, or
-// "" for an empty raw. It applies the rules of envconf.Loader.URL, and a path
-// is refused as well, since the target is built as origin + /<code>/<page>.
-// No error carries the value.
+// legalOrigin returns raw as scheme://host[:port] in lower case with no
+// trailing slash, or "" for an empty raw. It applies the rules of
+// envconf.Loader.URL, and a path is refused as well, since the target is built
+// as origin + /<code>/<page>. A port outside 1 to 65535 is refused. The same
+// inputs are accepted and refused by legalOrigin in web/src/i18n/legal.ts, and
+// both test tables list the same rows. No error carries the value.
 func legalOrigin(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
@@ -204,8 +208,57 @@ func legalOrigin(raw string) (string, error) {
 		return "", fmt.Errorf("%w: Origin must not contain a path (the value is not shown)", ErrConfig)
 	case !plainHost(u.Host):
 		return "", fmt.Errorf("%w: Origin must hold an ASCII host and a numeric port (the value is not shown)", ErrConfig)
+	case !validPort(u.Port()):
+		return "", fmt.Errorf("%w: Origin port must be between 1 and 65535 (the value is not shown)", ErrConfig)
+	case !validHostname(u.Hostname(), strings.HasPrefix(u.Host, "[")):
+		return "", fmt.Errorf("%w: Origin must hold a valid host name or IP address (the value is not shown)", ErrConfig)
 	}
-	return u.Scheme + "://" + u.Host, nil
+	return u.Scheme + "://" + strings.ToLower(u.Host), nil
+}
+
+// validPort reports whether port is empty or a number from 1 to 65535. The
+// parser has already refused anything but digits.
+func validPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
+}
+
+// validHostname applies the host rules that the URL parser of a browser
+// applies, so the Go side and legalOrigin in web/src/i18n/legal.ts accept the
+// same values. A bracketed host must be an IPv6 address. Any other host whose
+// last label is a number, such as 256.1.1.1 or 0x7f.1, must be a dotted quad
+// with decimal parts from 0 to 255 and no leading zero, a form that every
+// parser reads the same way.
+func validHostname(name string, bracketed bool) bool {
+	if bracketed {
+		addr, err := netip.ParseAddr(name)
+		return err == nil && addr.Is6()
+	}
+	label := strings.TrimSuffix(name, ".")
+	label = label[strings.LastIndex(label, ".")+1:]
+	if isNumberLabel(label) {
+		addr, err := netip.ParseAddr(name)
+		return err == nil && addr.Is4()
+	}
+	return !strings.ContainsAny(name, "<>^|")
+}
+
+// isNumberLabel reports whether label is all decimal digits or a 0x prefix
+// with hexadecimal digits, the labels that a browser reads as an IPv4 number.
+func isNumberLabel(label string) bool {
+	if label == "" {
+		return false
+	}
+	digits := label
+	isDigit := func(c rune) bool { return '0' <= c && c <= '9' }
+	if len(label) >= 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X') {
+		digits = label[2:]
+		isDigit = func(c rune) bool { return '0' <= c && c <= '9' || 'a' <= c|0x20 && c|0x20 <= 'f' }
+	}
+	return strings.IndexFunc(digits, func(c rune) bool { return !isDigit(c) }) < 0
 }
 
 // plainHost reports whether host is printable ASCII with no escape, no

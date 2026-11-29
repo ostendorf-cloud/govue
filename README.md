@@ -388,9 +388,10 @@ s, err := frontend.New(frontend.Config{
 })
 ```
 
-An app serves the legal aliases of a prerendered site with `Legal`. `/imprint`, `/privacy` and, with
-`Terms`, `/terms` redirect to the page in the visitor's language, and `/impressum`, `/datenschutz`,
-`/datenschutzerklaerung` and `/agb` to the German page. The app's router serves the pages, so
+An app serves the legal aliases of a prerendered site with `Legal`. `/imprint` and `/privacy`
+redirect to the page in the visitor's language, and `/impressum`, `/datenschutz` and
+`/datenschutzerklaerung` to the German page. `/terms` and `/agb` do the same for the terms page, and
+both need `Terms`. The app's router serves the pages, so
 `legalRoutes(pages)` stays in its route table. The language is chosen like on a prerendered site:
 the cookie, then `Accept-Language`, then the default.
 
