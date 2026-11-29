@@ -37,7 +37,8 @@ now.
   The person can revoke it through the mail until then.
 - A queued deletion survives a restart and a second replica: the revoke token lives in the site's
   store, in the same call that queues the deletion.
-- A queued account cannot sign in by any path: password, OIDC or passkey.
+- A queued account cannot sign in by any path, password, OIDC or passkey, and a session left over
+  from it is refused as well.
 - The site can refuse a deletion through `AllowDelete` and removes its own data through
   `DeleteData`.
 - One function, `RunDeletions`, removes the due accounts. It is idempotent, safe when two runs
@@ -122,17 +123,25 @@ now.
   - The same refusal of a queued account in every sign in path, see "Login is blocked on every
     path".
 - Normalising a login stays the site's: `Config.Normalize` runs before every lookup and write.
-- A control is enabled by its interface being set. No `PendingStore` or `Sender` means no mail
-  change, no `OIDCLinks` means no link control, no deletion notice text or no `DeleteData`
-  means no deletion. `Config.Password` turns the password form on.
-  `info` reports what is mounted.
+- A control is on when its marker field is set: `Password` for the password form, `Pending` for
+  the mail change, `DeleteData` for the deletion and `OIDC` for the link. A control that is on
+  and lacks a field it needs is a config error from `page.New`, never a silent off. "Config by
+  control" lists the fields. `info` reports what is on.
 - New in `account`, all additive:
-  - `Service.VerifyPassword(ctx, id, password)`: one Argon2id derivation, the same work for an
-    unknown account, and `ErrInvalidCredentials` for every refusal. `ErrHashingBusy` and a store
-    failure stay their own errors. The mail change and the deletion need it.
-  - `Service.HasPassword(ctx, id)`: true when the stored hash is not empty. `info` needs it.
+  - `Service.VerifyPassword(ctx, identity, password)`: `identity` is an `account.Identity`, as
+    in `ChangePassword`, since `account.Store` has no lookup by id. It looks the account up by
+    `identity.Login`, compares the id and runs one Argon2id derivation, the same work for an
+    unknown account. It answers `ErrInvalidCredentials` for every refusal. `ErrHashingBusy` and
+    a store failure stay their own errors. A queued account is unknown to `FindByLogin`, so it
+    fails here too. The mail change and the deletion need it.
+  - `Service.HasPassword(ctx, identity)`: true when the stored hash is not empty. `info` needs it.
   - `Service.EndSessions(ctx, id)`: the existing `ServiceConfig.EndSessions` call with its
-    timeout, returning `ErrSessionsNotEnded` when it fails. The deletion needs it.
+    timeout, returning the callback error as it is. It does not return
+    `ErrSessionsNotEnded`, whose text says "password changed". `page` wraps a failure in its own
+    `page.ErrSessionsNotEnded`, whose text says the deletion is queued and ending the sessions
+    failed. The existing error stays as it is.
+  - `WrongPasswordKey(id string) string`: the one limiter key for wrong passwords, see
+    "Password and rate limit".
   - `account.HandlerConfig.AccountLimiter`, see "Password and rate limit".
 
 ### Interfaces and mounting
@@ -155,6 +164,7 @@ type Store interface {
     QueueDeletion(ctx context.Context, id string, hash TokenHash, due time.Time) (
         queued bool, stored time.Time, err error)
     // ClearDeletion undoes the queue of the account that holds the hash, before its due time.
+    // page.ErrNotFound when the hash is unknown, used or late.
     ClearDeletion(ctx context.Context, hash TokenHash, now time.Time) error
     // ClaimDeletions returns the ids due at now and hides them until now plus lease.
     ClaimDeletions(ctx context.Context, now time.Time, limit int, lease time.Duration) (
@@ -173,7 +183,7 @@ type Change struct {
 type PendingStore interface {
     // Put stores the record and replaces an earlier one of the same account.
     Put(ctx context.Context, hash TokenHash, c Change) error
-    // Take deletes and returns the record in one step. ErrNotFound when unknown or expired.
+    // Take deletes and returns the record in one step. page.ErrNotFound when unknown or expired.
     Take(ctx context.Context, hash TokenHash, now time.Time) (Change, error)
     // Drop removes the pending record of the account, if any.
     Drop(ctx context.Context, accountID string) error
@@ -196,7 +206,8 @@ type Config struct {
     Store           Store
     CurrentIdentity func(r *http.Request) (account.Identity, bool, error)
 
-    // Required with a mail change or a deletion. DefaultAccountLimiter() is the default.
+    // Used by the mail change and the deletion. Nil: DefaultAccountLimiter(), private to the page.
+    // The site passes the same value to account.HandlerConfig, see "Password and rate limit".
     AccountLimiter *ratelimit.Limiter
 
     TrustedOrigins []string                  // nil: same origin only, as account.HandlerConfig
@@ -204,22 +215,25 @@ type Config struct {
     Normalize      func(login string) string // nil: the login as given
     Password       bool                      // false: no password form, info says password false
 
-    // Mail change. A nil Pending or Sender turns it off.
+    // Shared by the mail change and the deletion.
+    Sender mail.Sender
+    From   string // required with Sender
+
+    // Mail change. On when Pending is set.
     Pending        PendingStore
-    Sender         mail.Sender
-    From           string             // required with Sender
     ConfirmURL     string             // the site's confirm page, the package appends ?token=
-    RevokeURL      string             // the site's revoke page, the package appends ?token=
-    Texts          Texts              // required with Sender
     MailLimiter    *ratelimit.Limiter // global ceiling, nil: 50 per hour, never refunded
     MailboxLimiter *ratelimit.Limiter // per mailbox key, nil: 3 per hour
     Changed        func(ctx context.Context, accountID, newLogin string) error // nil: none
 
-    // Deletion. A nil Sender or DeleteData turns it off.
-    AllowDelete func(r *http.Request, accountID string) error // nil: allow
+    // Deletion. On when DeleteData is set.
     DeleteData  func(ctx context.Context, accountID string) error
-    DeleteGrace time.Duration // 0: DefaultDeleteGrace, 7 days. Below one hour: refused
-    DeleteLease time.Duration // 0: DefaultDeleteLease, 15 minutes
+    AllowDelete func(r *http.Request, accountID string) error // nil: allow
+    RevokeURL   string        // the site's revoke page, the package appends ?token=
+    DeleteGrace time.Duration // 0: DefaultDeleteGrace, 7 days. Below one hour or negative: refused
+
+    // Each text function is required by the control that sends it, see "Config by control".
+    Texts Texts
 
     OIDC *OIDCConfig // nil: no link control
 }
@@ -233,13 +247,50 @@ type OIDCConfig struct {
 
 // Texts are the four mails. Each returns the message for the address it gets. The package
 // appends ?token= and the token to ConfirmURL or RevokeURL and hands the link over.
+// A function that no enabled control sends may be nil.
 type Texts struct {
     Confirm  func(to, link string) mail.Message
     Taken    func(to string) mail.Message
     Notice   func(to, newLogin string, at time.Time) mail.Message
     Deletion func(to, link string, due time.Time) mail.Message
 }
+
+// ErrNotFound is what Store and PendingStore answer for an unknown, used or expired hash. The
+// package has its own, as account and passkey each have theirs. An adapter maps its own
+// not found error to this one.
+var ErrNotFound = errors.New("page: not found")
 ```
+
+Config by control. `page.New` checks it and returns an error that names the missing field. A
+control that is on and lacks a field is never a silent off:
+
+| Field | Password form | Mail change | Deletion | OIDC link |
+| --- | --- | --- | --- | --- |
+| `Accounts`, `Store`, `CurrentIdentity` | required | required | required | required |
+| `Password` | marker | not used | not used | not used |
+| `Pending` | not used | marker | optional, see below | not used |
+| `DeleteData` | not used | not used | marker | not used |
+| `OIDC` | not used | not used | not used | marker |
+| `Sender`, `From` | not used | required | required | not used |
+| `ConfirmURL` | not used | required | not used | not used |
+| `Texts.Confirm`, `.Taken`, `.Notice` | not used | required | not used | not used |
+| `RevokeURL`, `Texts.Deletion` | not used | not used | required | not used |
+| `AccountLimiter` | not used | defaulted | defaulted | not used |
+| `MailLimiter`, `MailboxLimiter` | not used | defaulted | not used | not used |
+| `DeleteGrace` | not used | not used | defaulted | not used |
+| `AllowDelete`, `Changed` | not used | `Changed` optional | `AllowDelete` optional | not used |
+
+- A site with the deletion and no mail change leaves `Pending`, `ConfirmURL` and the three
+  mail change texts empty. Step 6 of the deletion is skipped, since no mail change can be
+  pending. `info` says `email` false.
+- A site with a mail change and no deletion leaves `DeleteData`, `RevokeURL` and `Texts.Deletion`
+  empty. `info` says `delete` false.
+- `Pending` set without `Sender` and `From` is a config error. So is `DeleteData` set without
+  `Sender`, `From`, `RevokeURL` and `Texts.Deletion`. The mail change and the deletion share the
+  sender and nothing else.
+- A nil `AccountLimiter` gets `DefaultAccountLimiter()`, which belongs to the page alone. The
+  password change of `account.HandlerConfig` then keeps no per account limit and the budget is
+  not shared. A site passes one value to both to share it.
 
 The handlers, one method per route, as `account.Handlers` does. A site mounts the two groups
 differently:
@@ -257,9 +308,22 @@ h.Delete()   // POST
 // Each keeps its own origin check. The site mounts the per client limit in front of both.
 h.EmailConfirm() // POST
 h.DeleteRevoke() // POST
+```
 
-// One shot for the external cron.
-removed, err := h.RunDeletions(ctx)
+The job for the external cron is a package function with its own small input, so the `cmd`
+builds no handlers and needs no `CurrentIdentity`:
+
+```go
+type JobConfig struct {
+    // Store and DeleteData are required. RunDeletions returns an error for a nil one.
+    Store      Store
+    DeleteData func(ctx context.Context, accountID string) error
+
+    // 0: DefaultDeleteLease, 15 minutes. Below one minute or negative: refused with an error.
+    Lease time.Duration
+}
+
+removed, err := page.RunDeletions(ctx, page.JobConfig{Store: s, DeleteData: f})
 ```
 
 - `POST password` stays `account.Handlers.ChangePassword`, mounted by the site as today.
@@ -297,8 +361,10 @@ removed, err := h.RunDeletions(ctx)
   request. The confirm request carries the token and nothing else.
 - The confirm route needs no session: the token in the mail is enough, also when the link
   opens in another browser. The mail is often read on another device than the page.
-- Confirm is a POST from the page, never a GET of the link, so a mail scanner does not confirm.
-  Every unknown, expired or used token answers one code, `token_invalid`.
+- Confirm is a POST from the page after a click on a button, never a GET of the link and never
+  a POST on load. A mail scanner that fetches the link does not confirm, and neither does one
+  that runs the page script. Every unknown, expired or used token answers one code,
+  `token_invalid`.
 - A confirmation never logs the visitor in. It starts no session, sets no cookie and calls no
   `StartSession`. It answers an empty 200.
 - `SetLogin` compares the old login. A login that changed meanwhile, a new address taken in
@@ -336,7 +402,8 @@ removed, err := h.RunDeletions(ctx)
 - The route sits behind the site's per client limit. Every refusal answers `token_invalid`.
   The access log holds the route pattern, never the raw path.
 - The token is in the link query, so the ingress and proxy logs of the site's page host hold it.
-  The page strips it from the address bar with `history.replaceState` right after reading it.
+  The page strips it from the address bar with `history.replaceState` right after reading it
+  and keeps it in memory for a retry.
   The default `Referrer-Policy` of govue, `strict-origin-when-cross-origin`, already keeps the
   query out of a cross origin request. A single use token that expires in one hour limits what
   a log reader can do with it.
@@ -348,6 +415,9 @@ removed, err := h.RunDeletions(ctx)
     not prevent it
   - the short life of one hour
   - single use, so a replayed link fails
+  - the click on a button, so a scanner that runs the page script does not confirm. A script
+    that drives a browser and clicks every button defeats this, and nothing on the page can
+    tell it from a person
   - one pending token per account
   - the per account limits on password guesses and on mail change requests
 - Recovery after a wrong confirmation is the site's own path. The notice carries no link that
@@ -375,8 +445,7 @@ removed, err := h.RunDeletions(ctx)
 - The hooks of the site mirror `AllowSignup`:
   - `Config.AllowDelete(r *http.Request, accountID string) error` runs before the deletion is
     queued and can refuse it. A returned `*api.Error` is answered as it is, any other error as
-    403 without its text, nil allows. It runs on every request, and a refusal on a repeat
-    changes nothing that is already queued.
+    403 without its text, nil allows. It runs on every request that passes the password check.
   - `DeleteData(ctx, accountID) error` is the site's removal of its own data, called by the
     removal job when the grace period ends.
 - The revoke token is made in one place and stored in one call. The handler draws 32 random
@@ -384,48 +453,58 @@ removed, err := h.RunDeletions(ctx)
   cannot confirm a mail change. `QueueDeletion` stores the hash with the queue state and the due
   time. There is no state with a queue and no token, and no token without a queue. The token
   never sits in `PendingStore`, so a restart or a second replica cannot lose it.
-- The order of `POST delete`. Every step is safe to repeat and to interrupt:
-  1. method, origin, strict body, session
+- The order of `POST delete`. Every step is safe to interrupt:
+  1. method, origin, strict body, session through `CurrentIdentity`, which refuses the session of
+     a queued account, see "Login is blocked on every path"
   2. `Peek` of the wrong password key of the account, 429 when over budget
-  3. password check, a wrong one takes a token from that key and answers 403
+  3. password check through `VerifyPassword`, a wrong one takes a token from that key and
+     answers 403
   4. `AllowDelete`, after the password check, so a refusal tells nothing to a stranger
   5. `QueueDeletion` with the new hash and the due time
-  6. `PendingStore.Drop` for the account
+  6. `PendingStore.Drop` for the account, skipped without a `PendingStore`
   7. end the sessions through `Service.EndSessions`
   8. answer 200 with `due` and `sessions_ended`
   9. send the notice, when step 5 reported `queued` true
+- A repeat of `POST delete` after the first one queued cannot reach step 3. `CurrentIdentity`
+  refuses the session of a queued account in step 1, and `VerifyPassword` could not find the
+  account either, since `FindByLogin` refuses it. A repeat therefore answers the 401 of a dead
+  session, sends no mail and spends nothing from the wrong password budget.
 - What each failure answers:
   - Steps 1 to 4: the answers of the password change. Nothing changed.
   - Step 5 fails: 500 with a generic text. Nothing changed, and the person repeats the request.
-  - Step 5 reports `queued` false: an earlier request queued it. The new hash is discarded, the
-    answer carries the stored due time, and no mail is sent. Steps 6 and 7 run again.
+  - Step 5 reports `queued` false: a concurrent request of the same account queued it between
+    this request's step 1 and step 5. The new hash is discarded, the answer carries the stored
+    due time, and no mail is sent. Steps 6 and 7 run, which does no harm.
   - Step 6 fails: logged by type and ignored. `SetLogin` refuses a queued account, and the token
     life of one hour is below the grace period, so a leftover token is dead before a revoke can
     bring the account back.
   - Step 7 fails: the queue stands and the answer is 200 with `sessions_ended` false, as the
-    password change answers. The log holds the cause. Login stays blocked either way. The next
-    repeat ends the sessions again, since a repeat passes steps 5 and 6 without a change.
+    password change answers. The log holds the cause and the wrapped error is
+    `page.ErrSessionsNotEnded`. The leftover session is dead anyway, since `CurrentIdentity`
+    refuses it, so the failure only leaves session rows behind. `RunDeletions` and
+    `DeleteAccount` remove them with the account, and nothing retries step 7.
   - Step 9: the mail goes out when the request ends, whatever the answer was, and only when this
     request stored the token. A send failure is logged by type and does not undo the queue.
 - A failed notice has no cure inside the block. The first request stored only the hash, so the
   link cannot be rebuilt, and a second token would replace the first and kill the link of a
-  mail that did arrive. The rule is the smaller one: a repeat of a queued deletion sends no mail.
+  mail that did arrive. The rule is the smaller one: a queued deletion sends no second mail.
   The person who got no mail asks the site, or lets the period run. The account is gone after
   the period, which is what the person asked for.
 - Interfaces on `page.Store`, each with its reason:
   - `QueueDeletion(ctx, id, hash, due) (queued bool, stored time.Time, err error)`: marks the
-    account and stores the hash and the due time in one step. A repeat keeps the first hash and
-    due time and reports `queued` false with the stored due time.
+    account and stores the hash and the due time in one step. A second call, which only a race
+    produces, keeps the first hash and due time and reports `queued` false with the stored due
+    time.
   - `ClearDeletion(ctx, hash, now)`: the revocation. The store finds the account by the hash,
     clears the queue state and the hash, and acts only before the due time, so a revoke never
-    races a claim. An unknown, used or late hash returns `ErrNotFound`.
+    races a claim. An unknown, used or late hash returns `page.ErrNotFound`.
   - `ClaimDeletions(ctx, now, limit, lease)`: returns the ids whose due time passed and marks
     them claimed until `now` plus `lease`. A claimed account is not returned again before the
     lease ends. Nothing else in the interface can find due accounts, and the claim keeps two
     overlapping runs apart.
   - `DeleteAccount(ctx, id, now)`: deletes or anonymises the account, the site's choice, with the
-    rows it keeps with it, such as the OIDC links. It acts only on an account still queued
-    and due.
+    rows it keeps with it, such as the OIDC links and the session rows. It acts only on an
+    account still queued and due.
 - The state during the period: every session ends at the request, the caller's too. Login is
   refused on every path, see the next subsection. A pending mail change of the account answers
   `token_invalid`.
@@ -435,35 +514,44 @@ removed, err := h.RunDeletions(ctx)
   failure answers 500 with a generic text, and the token is intact because `ClearDeletion` is
   the single step. The same link works on a retry. This differs from the mail change, where
   `Take` has already deleted the token.
-- The removal job is one function, `Handlers.RunDeletions(ctx) (removed int, err error)`. It is
-  a one shot run for an external cron. govue ships no binary and no CronJob: the site writes a
-  small `cmd` that builds its handlers, calls `RunDeletions` once and exits, and its own chart
-  holds the CronJob. govue starts no goroutine and no ticker for it.
+- The removal job is one function, `page.RunDeletions(ctx, JobConfig) (removed int, err error)`.
+  It is a one shot run for an external cron. govue ships no binary and no CronJob: the site
+  writes a small `cmd` that opens its store, calls `RunDeletions` once and exits, and its own
+  chart holds the CronJob. The `cmd` passes the `Store` and `DeleteData`, nothing of the
+  handlers: no `account.Service`, no `CurrentIdentity`. govue starts no goroutine and no ticker.
   - A run claims the due accounts through `ClaimDeletions` in batches of 100 and ends when a
-    claim returns nothing, so it exits with `0` and a nil error when nothing is due.
+    claim returns no id it has not handled, so it exits with `0` and a nil error when nothing
+    is due.
+  - The run keeps a set of the ids it handled, so each id is handled once per run. A claim can
+    return a failed id again when a long run outlasts the lease, and the run skips it. The
+    failed account waits for the next run.
   - Per account it calls `DeleteData` and then `DeleteAccount`. The data goes first, so a
     failure leaves the account queued as the handle for a later run.
   - A failure is logged by type, the run goes on with the next account, and the returned error
     joins the failures, so the `cmd` can exit non zero.
   - Idempotent and safe when two runs overlap: the claim hides an account from the other run,
     `DeleteData` must tolerate a repeat, and `DeleteAccount` acts once.
-  - The lease is `Config.DeleteLease`. Zero means `DefaultDeleteLease`, proposed as 15 minutes.
-    A crashed run releases its accounts when the lease ends. Keep it below the cron interval,
-    or a failed account waits for a second run.
+  - The lease is `JobConfig.Lease`. Zero means `DefaultDeleteLease`, proposed as 15 minutes.
+    A value below one minute, a negative one included, is refused, like a `DeleteGrace` below
+    its minimum. A crashed run releases its accounts when the lease ends. Keep it below the
+    cron interval, or a failed account waits for a second run.
 - The deletion notice goes to the login the account had, read from the session identity before
   the request. It holds the revoke link, the due time and what was requested. It holds no other
   link and no data of the account. No mail follows the removal.
 - The Vue form is `GovueDeleteForm`: a password field and a `GovueConfirmDialog` that names the
   consequence and the period before the request leaves. A wrong password shows the
   `invalid_credentials` text and a 429 names the wait from `retryAfter`. After a 200 the view
-  emits `queued` and says the due time and that the mail holds the revoke link. With
-  `sessions_ended` false it says the person signs out on every device.
+  emits `queued` and says the due time and that the mail holds the revoke link. The text is the
+  same with `sessions_ended` false, since the site refuses every session of the account
+  either way. A 401 is handled as for every other form of the view.
 - Security considerations:
   - Re-authentication: a session alone does not queue a deletion. The current password goes
     through `VerifyPassword`, a wrong one answers 403 `invalid_credentials`, as for the
     password change, and the per account limit counts wrong attempts only.
   - No deletion via GET: both routes accept POST only and answer 405 to anything else, so no
-    link, image, prefetch or mail scanner queues or revokes a deletion.
+    link, image, prefetch or mail scanner queues or revokes a deletion. The revoke page posts
+    only after a click on its button, so a scanner that runs the page script does not cancel
+    a deletion on load either.
   - CSRF: `delete` runs `net/http.CrossOriginProtection` and a strict JSON body, and sits
     behind the session bound `csrf.Protector` middleware. The form sends the token through
     `createClient`'s `csrfToken`. `delete/revoke` has no session, so it keeps the origin check
@@ -480,9 +568,11 @@ removed, err := h.RunDeletions(ctx)
   - The job: govue mounts no route that runs or speeds up a removal, so no request can force
     one. The run uses the site's own store credentials. A revoke acts only before the due time
     and a claim only after it, so a revoked account never loses its data.
-  - Idempotent result: a repeated request answers the same 200 with the first due time, sends
-    no mail and holds one revoke token. A repeated revoke answers `token_invalid`. A request
-    after the sessions ended answers 401.
+  - Repeats: a repeated `POST delete` answers the 401 of a dead session, because
+    `CurrentIdentity` refuses the session of a queued account. It sends no mail, spends no
+    wrong password budget and holds one revoke token. Only a race of two concurrent requests
+    answers 200 twice, with the first due time and one mail. A repeated revoke answers
+    `token_invalid`.
   - Replicas: the revoke token and the queue state live in the site's store, so any replica
     revokes. The mail change token in `PendingStore` does not, if the site keeps `MemoryStore`.
 
@@ -497,15 +587,20 @@ removed, err := h.RunDeletions(ctx)
   - OIDC: the site's identity backend, which maps a verified subject to an account in its
     `StartSession`, finds no account for a queued one and refuses with the answer of an unknown
     subject
-- The site keeps one lookup of "may this account sign in" and all three paths call it. That is
+- A session that exists already is a fourth path. `CurrentIdentity`, the site's callback that
+  turns a session into an identity, refuses the session of a queued account and answers the
+  same as for no session. That makes a session left over from a failed `EndSessions` dead, and
+  it makes a repeat of `POST delete` answer 401 before the password check.
+- The site keeps one lookup of "may this account sign in" and all four paths call it. That is
   the one place of the contract. It also holds for `page.Store.SetLogin`.
 - The page offers a check that pins it: `account/page/pagetest`, a suite like `accounttest`. The
-  site hands it the `page.Store`, a way to create an account and one lookup per sign in path.
-  The suite queues the account through `QueueDeletion`, expects each path to refuse, clears it
-  through `ClearDeletion` and expects each path to work again. It also checks that a claim hides
-  an account until the lease ends.
+  site hands it the `page.Store`, a way to create an account, one lookup per sign in path and
+  its `CurrentIdentity` with a session made before the queue. The suite queues the account
+  through `QueueDeletion`, expects each path to refuse and the old session to be refused,
+  clears it through `ClearDeletion` and expects each sign in path to work again. It also checks
+  that a claim hides an account until the lease ends.
 - Existing sessions end at the request. A sign in that finished before the queue ended with the
-  sessions, and none can start after it.
+  sessions, and none can start after it. A session that survives is refused by `CurrentIdentity`.
 
 ### Password and rate limit
 
@@ -516,9 +611,18 @@ removed, err := h.RunDeletions(ctx)
 - One limiter, two keys:
   - the wrong password key: the password change, the mail change and the deletion all check the
     same secret, so one budget counts their wrong attempts. Three budgets would triple the
-    guesses of a thief.
+    guesses of a thief. The key comes from one exported function:
+    `func WrongPasswordKey(id string) string` in `account`. It returns the hex SHA-256 of a
+    domain separator and the account id, so the limiter holds no raw id.
+    `account.Handlers.ChangePassword` and the two routes of `page` all call it, and a test in
+    `page` pins that a wrong password on one route spends the budget of the others.
   - the mail request key: counts every mail change request of the account, right password or
-    not, so a stolen session cannot send mail in a loop.
+    not, so a stolen session cannot send mail in a loop. It is private to `page`, made the same
+    way with a separate domain separator, so it never collides with the first key.
+- One limiter has one rate. The mail request key therefore gets the same burst of five per
+  fifteen minutes as the wrong password key, and a person who requests a sixth mail change
+  within the window waits like a wrong password does. A site that wants another rate for mail
+  has the `MailLimiter` and `MailboxLimiter` ceilings, which are separate limiters.
 - Pattern from the `ratelimit` package doc: `Peek` before the derivation refuses an account
   over budget, and `Take` runs only after a wrong password. A right password spends nothing from
   the wrong password key.
@@ -587,13 +691,20 @@ removed, err := h.RunDeletions(ctx)
 - An account with `has_password` false sees no password form, no mail form and no deletion form.
   The server answers 403 `invalid_credentials` for them anyway, since no password can match. A
   short text says the account signs in through the provider. The OIDC section still shows.
-- `GovueEmailConfirm` reads the token from the link and posts it. It needs no session and is
-  mounted on its own page, outside `GovueAccountView`.
+- `GovueEmailConfirm` reads the token from the link and shows one `GovueButton`. The request
+  leaves only after a click on it, never on load. It needs no session and is mounted on its own
+  page, outside `GovueAccountView`.
 - `GovueDeleteRevoke` is the same shape for `delete/revoke`: it reads the token from the link
-  in the deletion notice, posts it and says the deletion is cancelled. No session, no
-  `GovueAccountView`: login is blocked during the grace period.
+  in the deletion notice, shows a button that cancels the deletion and posts only after the
+  click. It says the deletion is cancelled after a 200. No session, no `GovueAccountView`:
+  login is blocked during the grace period.
 - Both session-less pages remove the token from the address bar with `history.replaceState`
-  after reading it, before the request leaves.
+  after reading it, and keep it in a component variable in memory. A failed request can then
+  be retried with the same button, although the address no longer holds the token. The token
+  is never written to storage and never shown.
+- The click is the point: a mail scanner that opens the link in a browser engine and runs the
+  page script would otherwise confirm a mail change or cancel a deletion on load. A script
+  that clicks every button is not covered, see the security section.
 - They build on `GovueCard`, `GovueField`, `GovueInput`, `GovueButton`, `useForm` and
   `localizeError`. Texts go into `en.ts`, `de.ts` and `deFormal.ts` under `govue.account`.
   The server message is never shown, the code decides the text.
@@ -610,7 +721,8 @@ removed, err := h.RunDeletions(ctx)
   pending table. It writes its `DeleteData`, a small `cmd` that calls `RunDeletions`, and the
   CronJob in its own chart.
 - wishlist has OIDC created accounts without a password. They see no password bound control.
-- wishlist's sign in paths all call one "may sign in" lookup, which the new suite pins.
+- wishlist's sign in paths and its `CurrentIdentity` all call one "may sign in" lookup, which
+  the new suite pins.
 
 ## Alternatives
 
@@ -624,6 +736,8 @@ removed, err := h.RunDeletions(ctx)
 - A mail change that takes effect at once and notifies. Dropped: a typo locks the person
   out, and the acceptance criteria ask for confirmation through the new address.
 - Confirm through a GET of the link. Dropped: a scanner that follows links would confirm.
+- Post the token when the confirm or revoke page loads. Dropped: a scanner that runs the page
+  script would confirm a change or cancel a deletion. The page posts after a click.
 - Confirm only with a session. Dropped: the mail is often read on another device, and the owner
   chose the token alone. The cost is the risk named in the security section.
 - A TOTP code for the mail change. Dropped for this round: it matches the password change.
@@ -640,8 +754,11 @@ removed, err := h.RunDeletions(ctx)
   or a second replica would kill the link while the deletion stays queued and login is blocked.
 - A revoke token derived as an HMAC over the account id and the due time. Dropped: it needs a
   secret in the config and still needs a state to make it single use.
-- Resend the notice on a repeat of a queued deletion. Dropped: the store holds only the hash, so
-  a resend needs a new token, which kills the link of the first mail.
+- Resend the notice on a second deletion request. Dropped: the store holds only the hash, so
+  a resend needs a new token, which kills the link of the first mail. A repeat answers 401
+  anyway, since a queued account has no valid session.
+- `RunDeletions` as a method of the handlers. Dropped: the cron `cmd` would need a full
+  `page.Config` with `Accounts` and `CurrentIdentity`, which a job never uses.
 - One limiter budget per route. Dropped: three budgets triple the password guesses of a thief.
 
 ## Open questions
