@@ -18,6 +18,7 @@ import (
 	"github.com/ostendorf-cloud/govue/favicon"
 	"github.com/ostendorf-cloud/govue/health"
 	"github.com/ostendorf-cloud/govue/internal/htmlhead"
+	"github.com/ostendorf-cloud/govue/language"
 	"github.com/ostendorf-cloud/govue/metrics"
 	"github.com/ostendorf-cloud/govue/middleware"
 	"github.com/ostendorf-cloud/govue/themeboot"
@@ -40,12 +41,26 @@ import (
 //   - every other path answers index.html with 200, Cache-Control: no-cache
 //     and a strong ETag, or no-store with NoStore
 //
-// No sitemap, no 404 page and no legal page is required, and none is
-// served. The path rules of the prerendered site hold, a failing path
-// answers a plain 404. There is no slash redirect: /documents/42/ is the
-// app's path to route. Config.Language, Config.Redirects and
-// Config.Analytics belong to the prerendered site and are refused.
+// No sitemap, no 404 page and no legal page is required, and no legal page
+// is served. With Legal set the server answers the legal aliases of
+// language.HandleLegal, such as /impressum and /agb, with a redirect, and the
+// app's router serves the pages they lead to. The path rules of the
+// prerendered site hold, a failing path answers a plain 404. There is no slash
+// redirect: /documents/42/ is the app's path to route. Config.Language,
+// Config.Redirects and Config.Analytics belong to the prerendered site and
+// are refused, Legal is the app's own language setting.
 type AppConfig struct {
+	// Legal, when set, serves the legal redirects of language.HandleLegal in
+	// app mode: /imprint and /privacy to the page in the visitor's language,
+	// the German aliases /impressum, /datenschutz and /datenschutzerklaerung to
+	// the German page, and with Terms /terms and /agb. Its Config chooses the
+	// language like Config.Language does for a prerendered site, the zero value
+	// is de and en with de as the default. Each redirect passes through the
+	// chain and the rate limit of every other route, and a legal path is never
+	// answered with index.html. A path under a reserved prefix is refused. Nil
+	// serves no legal redirect and a legal path is a route of the app.
+	Legal *language.LegalConfig
+
 	// ReservedPrefixes are path prefixes beside /api/, which is always
 	// reserved, that answer the JSON 404 and never index.html, such as
 	// /auth/ for an OIDC callback the Ingress routes to the API. Each is a
@@ -130,6 +145,7 @@ func newApp(cfg Config) (*Server, error) {
 	fail(err)
 	reserved, err := checkReservedPrefixes(appCfg.ReservedPrefixes, append(served, publicFiles...))
 	fail(err)
+	fail(checkLegal(appCfg.Legal, reserved))
 	devAPI, err := checkDevAPIProxy(cfg.DevAPIProxy, cfg.Development)
 	fail(err)
 	devAPIMaxBody, err := checkDevAPIMaxBody(cfg.DevAPIMaxBody)
@@ -191,10 +207,27 @@ func newApp(cfg Config) (*Server, error) {
 		reservedMux.Handle(prefix, route(api.NotFoundHandler()))
 		reservedMux.Handle(strings.TrimSuffix(prefix, "/"), route(api.NotFoundHandler()))
 	}
+	// The legal redirects sit on a mux of their own too: HandleLegal registers
+	// each path without a method, which a "GET /" fallback on the same mux
+	// would conflict with. A request the legal mux has no pattern for goes on
+	// to the app.
+	var legalMux *http.ServeMux
+	if appCfg.Legal != nil {
+		legalMux = http.NewServeMux()
+		if err := language.HandleLegal(legalMux, *appCfg.Legal, route); err != nil {
+			return nil, fmt.Errorf("frontend: Config.App.Legal: %w", err)
+		}
+	}
 	site := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isReserved(r.URL.Path, reserved) {
 			reservedMux.ServeHTTP(w, r)
 			return
+		}
+		if legalMux != nil {
+			if _, pattern := legalMux.Handler(r); pattern != "" {
+				legalMux.ServeHTTP(w, r)
+				return
+			}
 		}
 		mux.ServeHTTP(w, r)
 	})
@@ -209,6 +242,28 @@ func newApp(cfg Config) (*Server, error) {
 		middleware.AccessLog{ClientIP: resolver})
 	srv.admin = adminHandler(srv.health, metrics.Handler(registry), cfg.Logger)
 	return srv, nil
+}
+
+// checkLegal checks AppConfig.Legal: a valid language configuration, and no
+// legal path under a reserved prefix, which would answer the JSON 404 and
+// never the redirect. A legal path is fixed by the table and the configured
+// codes, so the error may name it.
+func checkLegal(legal *language.LegalConfig, reserved []string) error {
+	if legal == nil {
+		return nil
+	}
+	paths, err := legal.Paths()
+	if err != nil {
+		return fmt.Errorf("frontend: Config.App.Legal: %w", err)
+	}
+	var problems []error
+	for _, p := range paths {
+		if isReserved(p, reserved) {
+			problems = append(problems, fmt.Errorf("frontend: Config.App.Legal serves %s, which lies under a "+
+				"reserved prefix", p))
+		}
+	}
+	return errors.Join(problems...)
 }
 
 // wrapIf wraps err with prefix, nil stays nil.
