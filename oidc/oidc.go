@@ -229,6 +229,15 @@ type Login struct {
 	// whoever started the login, so a caller checks that it is a path on its
 	// own site before redirecting to it. This package only carries it.
 	Next string `json:"nx,omitempty"`
+
+	// Link marks a login that links the provider identity to the account of
+	// a session that already exists, instead of signing anyone in. The false
+	// zero value is a sign in, so a cookie written before the field existed
+	// reads as one. It is a mode flag and holds no account id: whoever
+	// finishes the link takes the account from the session of the request,
+	// never from this cookie. This package only carries it. [NewLogin] leaves
+	// it false.
+	Link bool `json:"lk,omitempty"`
 }
 
 // NewLogin generates the state, the nonce and the PKCE verifier, each from 32
