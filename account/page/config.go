@@ -1,0 +1,247 @@
+// Copyright 2026 Simon Ostendorf
+// SPDX-License-Identifier: Apache-2.0
+
+package page
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/ostendorf-cloud/govue/account"
+	"github.com/ostendorf-cloud/govue/mail"
+	"github.com/ostendorf-cloud/govue/oidc"
+	"github.com/ostendorf-cloud/govue/ratelimit"
+)
+
+const (
+	// DefaultDeleteGrace is the wait between the request of a deletion and its
+	// due time, when [Config.DeleteGrace] is zero.
+	DefaultDeleteGrace = 7 * 24 * time.Hour
+
+	// minDeleteGrace is the shortest grace a site may set. A shorter one
+	// leaves the person no time to read the notice.
+	minDeleteGrace = time.Hour
+)
+
+// Config configures [New]. A control is on when its marker field is set:
+// Password, Pending, DeleteData or OIDC. A control that is on and lacks a
+// field it needs is an error from New, never a silent off.
+type Config struct {
+	// Accounts, Store and CurrentIdentity are required by every control.
+	Accounts        *account.Service
+	Store           Store
+	CurrentIdentity func(r *http.Request) (account.Identity, bool, error)
+
+	// AccountLimiter is the wrong password budget. Nil: [DefaultAccountLimiter],
+	// private to the page. Sharing the budget with the password change needs
+	// the site to pass one value to this field and to
+	// [account.HandlerConfig.AccountLimiter].
+	AccountLimiter *ratelimit.Limiter
+
+	// Logger receives the failures the handlers log by type. Nil: a logger
+	// that discards.
+	Logger *slog.Logger
+
+	// TrustedOrigins are the cross origin callers every route accepts. Nil:
+	// the same origin only, as [account.HandlerConfig].
+	TrustedOrigins []string
+
+	// MaxBodyBytes limits a request body. Zero: [account.DefaultMaxBodyBytes].
+	MaxBodyBytes int64
+
+	// Normalize runs before every login lookup and write. Nil: the login as
+	// given.
+	Normalize func(login string) string
+
+	// Password turns the password form on. Off, info says password false.
+	Password bool
+
+	// Sender and From are shared by the mail change and the deletion. From is
+	// required with Sender.
+	Sender mail.Sender
+	From   string
+
+	// Pending turns the mail change on.
+	Pending PendingStore
+
+	// ConfirmURL is the site's confirm page. The package appends ?token=.
+	ConfirmURL string
+
+	// MailLimiter is the global ceiling of the mail change, never refunded.
+	// Nil: 50 per hour.
+	MailLimiter *ratelimit.Limiter
+
+	// MailboxLimiter counts per mailbox key. Nil: 3 per hour.
+	MailboxLimiter *ratelimit.Limiter
+
+	// Changed runs after a mail change stands. Nil: none.
+	Changed func(ctx context.Context, accountID, newLogin string) error
+
+	// DeleteData turns the deletion on. It is the site's removal of its own
+	// data.
+	DeleteData func(ctx context.Context, accountID string) error
+
+	// AllowDelete refuses a deletion. Nil: allow.
+	AllowDelete func(r *http.Request, accountID string) error
+
+	// RevokeURL is the site's revoke page. The package appends ?token=.
+	RevokeURL string
+
+	// DeleteGrace is the wait before a queued deletion is due. Zero:
+	// [DefaultDeleteGrace]. Below one hour or negative: refused.
+	DeleteGrace time.Duration
+
+	// Texts are the mails. Each is required by the control that sends it.
+	Texts Texts
+
+	// OIDC turns the OIDC link on. Nil: no link control.
+	OIDC *OIDCConfig
+}
+
+// OIDCConfig is what the OIDC link needs.
+type OIDCConfig struct {
+	// Provider, Logins and Links are required.
+	Provider *oidc.Provider
+	Logins   oidc.LoginStore
+	Links    OIDCLinks
+
+	// Landing is a path on the site that the link flow returns to. Empty: the
+	// account page path.
+	Landing string
+}
+
+// Texts are the four mails. Each returns the message for the address it gets.
+// The package appends ?token= and the token to [Config.ConfirmURL] or
+// [Config.RevokeURL] and hands the link over. A function that no enabled
+// control sends may be nil.
+type Texts struct {
+	Confirm  func(to, link string) mail.Message
+	Taken    func(to string) mail.Message
+	Notice   func(to, newLogin string, at time.Time) mail.Message
+	Deletion func(to, link string, due time.Time) mail.Message
+}
+
+// problems collects the faults of a [Config] so that [New] names every one.
+// A field that two controls need is named once, with both controls.
+type problems struct {
+	order  []string
+	fields map[string][]string
+	other  []string
+}
+
+// require records that control needs field and that ok says it is set.
+func (p *problems) require(control, field string, ok bool) {
+	if ok {
+		return
+	}
+
+	if p.fields == nil {
+		p.fields = map[string][]string{}
+	}
+	if _, seen := p.fields[field]; !seen {
+		p.order = append(p.order, field)
+	}
+	p.fields[field] = append(p.fields[field], control)
+}
+
+// add records a fault that is not a missing field.
+func (p *problems) add(text string) {
+	p.other = append(p.other, text)
+}
+
+// list returns one text per fault, missing fields first.
+func (p *problems) list() []string {
+	out := make([]string, 0, len(p.order)+len(p.other))
+	for _, field := range p.order {
+		out = append(out, field+" is required by "+strings.Join(p.fields[field], " and "))
+	}
+
+	return append(out, p.other...)
+}
+
+// validate checks cfg against "Config by control". It never quotes a value of
+// cfg, since a URL or an origin may hold a credential.
+func (cfg *Config) validate() []string {
+	var p problems
+
+	// Required by every control, and by info, which needs the first and the
+	// last to name the account.
+	p.require("every control", "Config.Accounts", cfg.Accounts != nil)
+	p.require("every control", "Config.Store", cfg.Store != nil)
+	p.require("every control", "Config.CurrentIdentity", cfg.CurrentIdentity != nil)
+
+	if cfg.MaxBodyBytes < 0 {
+		p.add("Config.MaxBodyBytes is negative")
+	}
+	if cfg.Sender != nil {
+		p.require("Config.Sender", "Config.From", cfg.From != "")
+	}
+
+	if cfg.Pending != nil {
+		p.require("Config.Pending", "Config.Sender", cfg.Sender != nil)
+		p.require("Config.Pending", "Config.From", cfg.From != "")
+		p.require("Config.Pending", "Config.ConfirmURL", cfg.ConfirmURL != "")
+		p.require("Config.Pending", "Config.Texts.Confirm", cfg.Texts.Confirm != nil)
+		p.require("Config.Pending", "Config.Texts.Taken", cfg.Texts.Taken != nil)
+		p.require("Config.Pending", "Config.Texts.Notice", cfg.Texts.Notice != nil)
+	}
+
+	if cfg.DeleteData != nil {
+		p.require("Config.DeleteData", "Config.Sender", cfg.Sender != nil)
+		p.require("Config.DeleteData", "Config.From", cfg.From != "")
+		p.require("Config.DeleteData", "Config.RevokeURL", cfg.RevokeURL != "")
+		p.require("Config.DeleteData", "Config.Texts.Deletion", cfg.Texts.Deletion != nil)
+
+		if cfg.DeleteGrace < 0 || (cfg.DeleteGrace > 0 && cfg.DeleteGrace < minDeleteGrace) {
+			p.add("Config.DeleteGrace must be zero or at least one hour")
+		}
+	}
+
+	// A link goes into a mail and gets ?token= appended, so it must be
+	// absolute and carry no query or fragment of its own.
+	if cfg.ConfirmURL != "" && !mailLinkBase(cfg.ConfirmURL) {
+		p.add("Config.ConfirmURL must be an absolute http or https URL without a query or a fragment")
+	}
+	if cfg.RevokeURL != "" && !mailLinkBase(cfg.RevokeURL) {
+		p.add("Config.RevokeURL must be an absolute http or https URL without a query or a fragment")
+	}
+
+	if o := cfg.OIDC; o != nil {
+		p.require("Config.OIDC", "Config.OIDC.Provider", o.Provider != nil)
+		p.require("Config.OIDC", "Config.OIDC.Logins", o.Logins != nil)
+		p.require("Config.OIDC", "Config.OIDC.Links", o.Links != nil)
+
+		if o.Landing != "" && !sitePath(o.Landing) {
+			p.add("Config.OIDC.Landing must be a path on the site that starts with a single slash")
+		}
+	}
+
+	return p.list()
+}
+
+// mailLinkBase reports whether s can take ?token= and stand in a mail.
+func mailLinkBase(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" &&
+		u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.User == nil
+}
+
+// sitePath reports whether s is a path on the site and not a URL that leaves
+// it: one leading slash, no second slash or backslash after it, no scheme.
+func sitePath(s string) bool {
+	if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.HasPrefix(s, `/\`) {
+		return false
+	}
+
+	u, err := url.Parse(s)
+
+	return err == nil && u.Scheme == "" && u.Host == ""
+}
