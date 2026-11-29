@@ -22,12 +22,19 @@ const props = withDefaults(
      * linked first, in the active language, at its canonical path.
      */
     legal?: readonly LegalPage[]
+    /**
+     * The origin of the site that serves the legal pages, such as
+     * `https://example.com`, for an app without pages of its own. The legal
+     * links are absolute then. It takes the rules of `LegalConfig.Origin` in
+     * the Go package `language`, and an invalid value throws.
+     */
+    legalOrigin?: string
     /** The copyright line, or anything else that belongs under the links. */
     note?: string
     /** The footer navigation needs a name of its own, next to the main one. */
     ariaLabel?: string
   }>(),
-  { links: () => [], legal: () => [], note: undefined, ariaLabel: undefined },
+  { links: () => [], legal: () => [], legalOrigin: '', note: undefined, ariaLabel: undefined },
 )
 
 const language = inject(languageKey, null)
@@ -37,7 +44,7 @@ const { t } = useGovueText()
 const allLinks = computed<FooterLink[]>(() => {
   const code = language?.locale.value
   const locale = isLocaleCode(code) ? code : 'en'
-  return [...legalLinks(locale, props.legal, t), ...props.links]
+  return [...legalLinks(locale, props.legal, t, props.legalOrigin), ...props.links]
 })
 </script>
 

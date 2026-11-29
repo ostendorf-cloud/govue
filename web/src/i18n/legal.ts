@@ -117,18 +117,85 @@ export function legalRoutes<C>(pages: LegalPages<C>): LegalRouteRecord<C>[] {
   return records
 }
 
+const QUAD = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/
+
+/**
+ * The origin of a landing site, such as `https://example.com`, with no
+ * trailing slash. The rules are those of `LegalConfig.Origin` in the Go
+ * package language: http or https, an ASCII host without the characters
+ * `<>^|{}[]` and the backtick outside an IPv6 address in brackets, no
+ * credentials, query, fragment or path, and a port from 1 to 65535. The result
+ * is in lower case. This function and `legalOrigin` in the Go package accept and
+ * refuse the same inputs, and both test tables list the same rows. An empty
+ * string stays empty. Anything else throws an error that does not quote the
+ * value.
+ */
+export function legalOrigin(raw: string): string {
+  if (raw === '') return ''
+  const refuse = (): never => {
+    throw new Error('govue legal: the origin must be http or https, with a host and no path')
+  }
+  // Printable ASCII only, and no backslash, escape, credentials marker or
+  // character that the Go parser refuses in a host, so the URL parser cannot
+  // read the value differently than the Go side.
+  if (/[^\x21-\x7e]|[\\%@?#{}`]|:\/?$/.test(raw)) return refuse()
+  // The raw shape is scheme://authority with one optional trailing slash. The
+  // URL parser would also read `https:example.com` or a dot segment path as an
+  // origin, which the Go side refuses.
+  if (!/^https?:\/\/[^/]+\/?$/i.test(raw)) return refuse()
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return refuse()
+  }
+  if (
+    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    url.host === '' ||
+    url.username !== '' ||
+    url.password !== '' ||
+    url.search !== '' ||
+    url.hash !== '' ||
+    (url.pathname !== '/' && url.pathname !== '')
+  ) {
+    return refuse()
+  }
+  // The URL parser drops a default port, so the port is read from the raw
+  // value, like the Go side does.
+  const port = /:(\d+)\/?$/.exec(raw)
+  if (port && (Number(port[1]) < 1 || Number(port[1]) > 65535)) return refuse()
+  // A host whose last label is a number, such as 256.1.1.1 or 0x7f.1, must be
+  // a dotted quad with decimal parts from 0 to 255 and no leading zero. The
+  // URL parser would read 0x7f.1 as 127.0.0.1, the Go side refuses it.
+  const host = raw
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/$/, '')
+    .replace(/:\d+$/, '')
+  if (!host.startsWith('[')) {
+    const label = host.replace(/\.$/, '').split('.').pop() as string
+    if (/^(\d+|0x[0-9a-f]*)$/i.test(label) && !QUAD.test(host)) return refuse()
+  }
+  // Scheme and host in lower case as written, with no host rewriting such as
+  // the compressed IPv6 form or the dotted IPv4 form of a number host.
+  return raw.replace(/\/$/, '').toLowerCase()
+}
+
 /**
  * The footer links of the given pages in one language. t reads the label,
- * `govue.legal.link.<page>`, from the language layer.
+ * `govue.legal.link.<page>`, from the language layer. With origin the links are
+ * absolute, for a site whose legal pages live on a landing site, see
+ * `legalOrigin`.
  */
 export function legalLinks(
   locale: LocaleCode,
   pages: readonly LegalPage[],
   t: (key: string) => string,
+  origin = '',
 ): LegalLink[] {
+  const prefix = legalOrigin(origin)
   return LEGAL_PAGES.filter((page) => pages.includes(page)).map((page) => ({
     page,
-    href: legalPath(page, locale),
+    href: prefix + legalPath(page, locale),
     label: t(`govue.legal.link.${page}`),
   }))
 }

@@ -106,7 +106,14 @@ export {
 } from './i18n/routes'
 export type { LocalizedRoute, RouteDef } from './i18n/routes'
 // The legal pages: paths, route records and footer links. No legal text.
-export { LEGAL_PAGES, legalLinks, legalPath, legalRouteDefs, legalRoutes } from './i18n/legal'
+export {
+  LEGAL_PAGES,
+  legalLinks,
+  legalOrigin,
+  legalPath,
+  legalRouteDefs,
+  legalRoutes,
+} from './i18n/legal'
 export type { LegalLink, LegalPage, LegalPages, LegalRouteRecord } from './i18n/legal'
 export { LANGUAGE_STORAGE_KEY } from './i18n/languageStorage'
 export type { LanguageStorageOption } from './i18n/languageStorage'

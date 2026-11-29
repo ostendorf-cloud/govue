@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { render, screen } from '@testing-library/vue'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import { createGovueI18n } from '../i18n/plugin'
@@ -106,6 +106,31 @@ describe('GovueFooter legal links', () => {
       props: { legal: ['imprint', 'privacy'] },
     })
     expect(screen.queryByRole('link', { name: 'Terms' })).toBeNull()
+  })
+
+  it('links the landing origin with legalOrigin, the extra links stay as given', () => {
+    render(GovueFooter, {
+      global: { plugins: [createGovueI18n({ locale: 'de' })] },
+      props: {
+        legal: all,
+        legalOrigin: 'https://example.com',
+        links: [{ href: '/status', label: 'Status' }],
+      },
+    })
+    expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
+      'https://example.com/de/imprint',
+      'https://example.com/de/privacy',
+      'https://example.com/de/terms',
+      '/status',
+    ])
+  })
+
+  it('throws for an invalid legalOrigin', () => {
+    const silence = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    expect(() =>
+      render(GovueFooter, { props: { legal: ['imprint'], legalOrigin: 'https://example.com/x' } }),
+    ).toThrow(/origin/)
+    silence.mockRestore()
   })
 
   it('links in English without the language layer', () => {

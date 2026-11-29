@@ -39,7 +39,9 @@
 // Config.App switches New to app mode, the server of a single page app such
 // as the output of vite build: index.html for every path the app's router
 // owns, the assets by the same rules, a JSON 404 under /api/ and the other
-// reserved prefixes, and no sitemap, 404 page or legal page. See AppConfig.
+// reserved prefixes, and no sitemap, 404 page or legal page. With
+// AppConfig.Legal the legal aliases of language.HandleLegal redirect to the
+// pages of the app's router. See AppConfig.
 //
 // Run serves the handler and the admin listener with httpserver.RunAdmin:
 // health, readiness and metrics on the admin listener only, the access log,
