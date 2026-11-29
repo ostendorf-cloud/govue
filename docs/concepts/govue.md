@@ -3735,6 +3735,59 @@ try {
 - The confirm and unsubscribe pages of a site read `?token=` and post `{"token": "..."}` to
   `Confirm` and `Unsubscribe`. This component does not cover them.
 
+### MCP endpoint guard
+
+`mcpauth` is the guard in front of an MCP server endpoint. It was extracted from calbridge, the
+first product to run one, and carries what every product repeats. It carries no MCP protocol, no
+tool, no rule body and no list of scopes. Issue 294 is the origin.
+
+- Tokens. A secret is the product's prefix and 256 random bits in base64url. Only its SHA-256 is
+  stored. A slow password hash is the wrong tool here: the secret is random and long, so a fast
+  hash resists a database leak as well, and a slow one would cost time on every request. The
+  secret is shown once. A token has an owner, a name, a scope, a required expiry and a
+  revocation time. A revoked token stays as a row so that the audit log has something to point at.
+- The store. `Store` has three methods: `Create`, `FindByHash` and `Revoke`. The lookup is the one
+  query that runs before any account is known, so a product that scopes its tables by account
+  runs it with a policy that lets it read by hash and nothing else. The list a person sees, the
+  limit of live tokens and the scope vocabulary stay in the product.
+- One answer. A missing header, a second Authorization header, a malformed secret, an unknown,
+  a revoked and an expired token all give the same 401 with `WWW-Authenticate: Bearer`. A secret
+  of the wrong shape is refused without a lookup, which says nothing about whether a token
+  exists. A store error is also a 401 and is logged by its error: the client learns nothing,
+  the operator learns the fault. This hides a database outage as an authentication failure, and
+  the log is the place to see it.
+- Failed attempts. Each failure spends one from a `ratelimit.Limiter` keyed by the client
+  address, resolved by `clientip`. An empty budget answers 429 with `Retry-After`. A valid token
+  spends nothing, so a person is not locked out by an address that guesses. `FailedAttempts` is
+  required, because an endpoint with no limit on guesses is not offered.
+- Calls per token. `Config.Calls` is an optional limiter keyed by the token id. A budget per
+  account or per tool is the product's own use of `ratelimit` and not part of the guard. The
+  per token limit is the one addition over what calbridge built, asked for by issue 294.
+- Origin. A request with no Origin header is not from a browser page and passes. One with an
+  Origin must have every value on the list, compared exactly and without case, and is refused
+  with 403 before the token is read, so a refused page spends nothing and learns nothing. The
+  rule is `internal/origin.Normalize`, the rule of `language.LegalConfig.Origin` moved into a
+  package both import, with the same messages and the same test table. A wildcard entry is
+  refused in `New`. `null` and anything that is not an origin never match. The Origin check
+  does not replace the bearer token: it keeps a web page out of the endpoint when an operator
+  never listed it.
+- No CSRF. A bearer token is never a cookie, so a cross site request does not carry it and the
+  `csrf` package has nothing to do on this endpoint. The package imports no session.
+- Scope. `Config.Covers` decides whether a held scope includes a needed one, and equality is the
+  default. A shortfall is not a 401, the token is fine. The product answers it, in calbridge as
+  the tool level `permission_denied` of the MCP result. `Allows` never allows an empty need.
+- Audit. `Audit(recorder, token)` returns a hook `func(ctx, action, subject) error` that a
+  product's change calls inside its own transaction. The guard does not own the transaction.
+  `Recorder.Record` must write with the transaction in `ctx`, as the product's store does for
+  every other write, so the entry and the change commit together. An error from the hook must
+  reach the change and roll it back. The entry holds the token id, the owner, the action and the
+  subject, never a secret or a hash, because the guard has neither after the mint. A nil
+  recorder gives a hook that fails every call.
+
+Not in the package: the MCP protocol and its transport, the tools, the per account budget of
+grants, the migration of an existing token table and switching calbridge to it. Each follows
+as the product's own change.
+
 ### Component behaviour
 
 - Where behaviour is genuinely hard, a modal's focus trap, a dropdown, a combobox, adopting a
