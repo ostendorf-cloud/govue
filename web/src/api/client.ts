@@ -81,6 +81,17 @@ export interface RequestOptions {
    * session, such as a failed login.
    */
   skipUnauthenticatedHook?: boolean
+  /**
+   * How long this request may take, in milliseconds. Left out, the client's
+   * `timeoutMs` applies, and an upload takes 120 seconds.
+   */
+  timeoutMs?: number
+}
+
+/** The options of `upload`. */
+export interface UploadOptions extends RequestOptions {
+  /** The HTTP method. Default 'POST'. */
+  method?: 'POST' | 'PUT' | 'PATCH'
 }
 
 /** What `head` resolves with: the status and the headers, never a body. */
@@ -102,6 +113,28 @@ export interface ApiClient {
    * has no body to read it from. HEAD is safe, so no CSRF token is sent.
    */
   head(path: string, options?: RequestOptions): Promise<HeadResult>
+  /**
+   * Sends a file or a multipart form as it is, not as JSON. A `FormData` goes
+   * out as multipart and the browser writes the boundary, so the call sets no
+   * `Content-Type` of its own and drops one from `options.headers`. A `File` or
+   * a `Blob` goes out as the body, typed by its own `type`. The CSRF token, the
+   * credentials, the bearer token, the 401 hook and the error mapping are the
+   * ones of the JSON calls, and the answer is read the same way. The time limit
+   * is 120 seconds unless `options.timeoutMs` says otherwise. There is no
+   * progress callback: `fetch` reports none for a request body.
+   */
+  upload<T>(path: string, body: FormData | Blob, options?: UploadOptions): Promise<T>
+}
+
+/** A file is slower than a JSON body, so it gets more time than `timeoutMs`. */
+const UPLOAD_TIMEOUT_MS = 120_000
+
+function isFormData(body: unknown): body is FormData {
+  return typeof FormData !== 'undefined' && body instanceof FormData
+}
+
+function isBlob(body: unknown): body is Blob {
+  return typeof Blob !== 'undefined' && body instanceof Blob
 }
 
 /**
@@ -194,7 +227,19 @@ export function createClient(options: ClientOptions = {}): ApiClient | BearerCli
       Accept: 'application/json',
       ...requestOptions.headers,
     }
-    if (body !== undefined) {
+    const raw = isFormData(body) || isBlob(body)
+    if (raw) {
+      // The boundary of a multipart body is the browser's to write, and a
+      // header of ours would lack it. A Blob names its own type below.
+      for (const name of Object.keys(headers)) {
+        if (name.toLowerCase() === 'content-type') {
+          delete headers[name]
+        }
+      }
+      if (isBlob(body) && body.type !== '') {
+        headers['Content-Type'] = body.type
+      }
+    } else if (body !== undefined) {
       headers['Content-Type'] = 'application/json'
     }
     if (exchange?.authorization) {
@@ -209,7 +254,9 @@ export function createClient(options: ClientOptions = {}): ApiClient | BearerCli
 
     // The caller's signal and the timeout both have to be able to end the
     // request, and AbortSignal.any is what combines them.
-    const timeout = AbortSignal.timeout(exchange?.timeoutMs ?? timeoutMs)
+    const timeout = AbortSignal.timeout(
+      exchange?.timeoutMs ?? requestOptions.timeoutMs ?? timeoutMs,
+    )
     const signal = requestOptions.signal
       ? AbortSignal.any([requestOptions.signal, timeout])
       : timeout
@@ -222,7 +269,7 @@ export function createClient(options: ClientOptions = {}): ApiClient | BearerCli
         // The session is a cookie, so it has to travel; cross origin needs
         // both this and the server's CORS decision to agree.
         credentials: exchange ? 'omit' : credentials,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body),
         signal,
         ...(requestOptions.cache === undefined ? {} : { cache: requestOptions.cache }),
       })
@@ -308,6 +355,16 @@ export function createClient(options: ClientOptions = {}): ApiClient | BearerCli
     patch: (path, body, requestOptions) => request('PATCH', path, body, requestOptions),
     del: (path, body, requestOptions) => request('DELETE', path, body, requestOptions),
     head: (path, requestOptions) => request('HEAD', path, undefined, requestOptions),
+    upload: (path, body, { method = 'POST', ...requestOptions } = {}) => {
+      // Only a file or a form is raw. Anything else would be sent as JSON.
+      if (!isFormData(body) && !isBlob(body)) {
+        return Promise.reject(new TypeError('upload takes a FormData, a File or a Blob'))
+      }
+      return request(method, path, body, {
+        ...requestOptions,
+        timeoutMs: requestOptions.timeoutMs ?? UPLOAD_TIMEOUT_MS,
+      })
+    },
   }
   if (!bearer) {
     return client
