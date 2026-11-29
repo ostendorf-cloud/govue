@@ -2,7 +2,7 @@
 // Copyright 2026 Simon Ostendorf
 // SPDX-License-Identifier: Apache-2.0
 
-import { computed, inject, ref, useId, watch } from 'vue'
+import { computed, inject, nextTick, ref, useAttrs, useId, watch } from 'vue'
 
 import { languageKey, useGovueText } from '../i18n/plugin'
 import { fieldKey } from './field'
@@ -10,6 +10,8 @@ import { acceptLabels, formatBytes, matchesAccept, type FileRejection } from './
 
 // The hint and the message sit next to the control, so the wrapper div is not
 // what a caller addresses: a name or a describedby belongs on the input itself.
+// A caller's `aria-describedby` is merged with the ids of the field, the hint
+// and the refusal, never replaced by them.
 defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(
@@ -74,14 +76,25 @@ const rejectionText = computed(() => {
   return ''
 })
 
-const describedBy = computed(() => {
+const attrs = useAttrs()
+
+// A function, not a computed: attrs are not reactive, and the render that
+// calls it runs again whenever the caller changes one.
+function describedBy(): string | undefined {
   const ids = [
+    attrs['aria-describedby'] as string | undefined,
     field?.describedBy.value,
     hint.value ? hintId : undefined,
     rejection.value ? rejectionId : undefined,
   ].filter((id): id is string => Boolean(id))
   return ids.length > 0 ? ids.join(' ') : undefined
-})
+}
+
+// The refusal is the component's own state, and a model that stays null gives
+// the owner no way to say it was reset. The owner's signals are read instead:
+// a new file in the model, or the field dropping its error. A refusal in the
+// same turn as that error going away is not a reset.
+let refusedNow = false
 
 function onChange(event: Event) {
   const target = event.target as HTMLInputElement
@@ -103,6 +116,10 @@ function onChange(event: Event) {
     target.value = ''
     model.value = null
     emit('reject', file, reason)
+    refusedNow = true
+    void nextTick(() => {
+      refusedNow = false
+    })
     return
   }
   rejection.value = undefined
@@ -114,7 +131,21 @@ watch(model, (file) => {
   if (file === null && input.value) {
     input.value.value = ''
   }
+  // The owner set a file: whatever was refused before is history.
+  if (file !== null) {
+    rejection.value = undefined
+  }
 })
+
+// A reset of the form clears the error of the field, and the refusal goes with it.
+watch(
+  () => field?.invalid.value,
+  (now, before) => {
+    if (before && !now && !refusedNow) {
+      rejection.value = undefined
+    }
+  },
+)
 
 const classes = computed(() => [
   'w-full min-h-11 rounded-md border bg-surface p-1.5 text-base text-text transition-colors',
@@ -136,7 +167,7 @@ const classes = computed(() => [
       :accept="accept"
       :disabled="disabled || undefined"
       :required="field?.required.value || undefined"
-      :aria-describedby="describedBy"
+      :aria-describedby="describedBy()"
       :aria-invalid="invalid ? 'true' : undefined"
       @change="onChange"
     />

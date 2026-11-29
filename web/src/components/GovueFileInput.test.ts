@@ -3,7 +3,7 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, ref } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 
 import { createClient } from '../api/client'
 import { useForm } from '../composables/useForm'
@@ -191,6 +191,116 @@ describe('GovueFileInput', () => {
     await view.rerender({ modelValue: null })
 
     expect(valueSetter).toHaveBeenCalledWith('')
+  })
+
+  it('keeps the refusal when the same file is chosen again', async () => {
+    standalone({ accept: 'image/png' })
+    const file = new File(['x'], 'notes.pdf', { type: 'application/pdf' })
+
+    await choose(picker(), [file])
+    await choose(picker(), [file])
+
+    expect(screen.getByRole('alert')).toHaveTextContent('This file type is not accepted.')
+  })
+
+  it('lets go of the refusal when the owner sets a file into the model', async () => {
+    const picked = ref<File | null>(null)
+    render(
+      defineComponent({
+        setup: () => () =>
+          h(GovueFileInput, {
+            accept: 'image/png',
+            modelValue: picked.value,
+            'onUpdate:modelValue': (file: File | null) => (picked.value = file),
+            'aria-label': 'Picture',
+          }),
+      }),
+    )
+    await choose(picker(), [new File(['x'], 'notes.pdf', { type: 'application/pdf' })])
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    picked.value = pngFile()
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+
+  it('lets go of the refusal when a reset takes the error from the field', async () => {
+    const error = ref<string | undefined>('Please add a picture.')
+    render(
+      defineComponent({
+        setup: () => () =>
+          h(
+            GovueField,
+            { label: 'Picture', error: error.value },
+            { default: () => h(GovueFileInput, { accept: 'image/png' }) },
+          ),
+      }),
+    )
+    await choose(picker(), [new File(['x'], 'notes.pdf', { type: 'application/pdf' })])
+    expect(screen.getByText('This file type is not accepted.')).toBeInTheDocument()
+
+    error.value = undefined
+
+    await waitFor(() =>
+      expect(screen.queryByText('This file type is not accepted.')).not.toBeInTheDocument(),
+    )
+  })
+
+  it('keeps the refusal when the owner drops the error in answer to it', async () => {
+    const error = ref<string | undefined>('Please add a picture.')
+    render(
+      defineComponent({
+        setup: () => () =>
+          h(
+            GovueField,
+            { label: 'Picture', error: error.value },
+            {
+              default: () =>
+                h(GovueFileInput, {
+                  accept: 'image/png',
+                  onReject: () => (error.value = undefined),
+                }),
+            },
+          ),
+      }),
+    )
+
+    await choose(picker(), [new File(['x'], 'notes.pdf', { type: 'application/pdf' })])
+    await nextTick()
+    await nextTick()
+
+    expect(screen.getByText('This file type is not accepted.')).toBeInTheDocument()
+  })
+
+  it('adds the ids of the caller to its own in aria-describedby', () => {
+    render(
+      defineComponent({
+        setup: () => () =>
+          h('div', [
+            h('p', { id: 'upload-note' }, 'Photos only.'),
+            h(GovueFileInput, {
+              accept: 'image/png',
+              'aria-label': 'Picture',
+              'aria-describedby': 'upload-note',
+            }),
+          ]),
+      }),
+    )
+
+    expect(picker()).toHaveAccessibleDescription('Photos only. Accepted: PNG.')
+  })
+
+  it('puts the ids of the caller first, then the field and the hint', () => {
+    render(
+      fieldWithInput({ label: 'Picture', hint: 'Show the lamp.' }, {
+        accept: 'image/png',
+        'aria-describedby': 'upload-note',
+      } as Partial<FileInputProps>),
+    )
+
+    const ids = picker().getAttribute('aria-describedby')?.split(' ') ?? []
+    expect(ids[0]).toBe('upload-note')
+    expect(ids).toHaveLength(3)
   })
 
   it('is disabled by the prop and by the field around it', () => {
