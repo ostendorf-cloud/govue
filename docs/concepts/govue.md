@@ -2399,7 +2399,7 @@ try {
   differs from a browser in three places: the escape states of a script, CDATA in HTML content
   and a self closed raw text element in svg. They hide a link and never invent one, or Vue SSR
   does not produce them.
-- `web/example/` is a placeholder site with the three pages. Its text says that it is a
+- `web/example/` is a placeholder site with the four pages. Its text says that it is a
   placeholder. A test prerenders it and runs the check on the output. The Go example leaves
   `Terms` off, and its tests follow each redirect to a page that answers 200.
 
