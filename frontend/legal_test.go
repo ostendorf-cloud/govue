@@ -386,3 +386,200 @@ func TestAppLegalRefusesWhatItCannotServe(t *testing.T) {
 		t.Errorf("a reserved /terms/ without Terms: %v", err)
 	}
 }
+
+const landing = "https://example.com"
+
+// landingApp builds an app that sends every legal path to landing.
+func landingApp(t *testing.T, tune func(*frontend.Config)) *frontend.Server {
+	t.Helper()
+	return newApp(t, func(c *frontend.Config) {
+		c.App.Legal = &language.LegalConfig{Terms: true, Origin: landing}
+		if tune != nil {
+			tune(c)
+		}
+	})
+}
+
+// TestAppLandingRedirectsEveryLegalPathToTheOrigin pins the absolute Location
+// of the aliases and the locale forms, and that the app's router owns none of
+// them.
+func TestAppLandingRedirectsEveryLegalPathToTheOrigin(t *testing.T) {
+	t.Parallel()
+	h := landingApp(t, nil).Handler()
+	tests := []struct{ path, accept, want string }{
+		{"/imprint", "", landing + "/de/imprint"},
+		{"/imprint", "en", landing + "/en/imprint"},
+		{"/privacy/", "en", landing + "/en/privacy"},
+		{"/terms", "en", landing + "/en/terms"},
+		{"/impressum", "en", landing + "/de/imprint"},
+		{"/datenschutz", "en", landing + "/de/privacy"},
+		{"/datenschutzerklaerung/", "", landing + "/de/privacy"},
+		{"/agb", "en", landing + "/de/terms"},
+		{"/de/imprint", "en", landing + "/de/imprint"},
+		{"/en/imprint", "de", landing + "/en/imprint"},
+		{"/de/privacy/", "en", landing + "/de/privacy"},
+		{"/en/privacy", "", landing + "/en/privacy"},
+		{"/de/terms", "en", landing + "/de/terms"},
+		{"/en/terms/", "", landing + "/en/terms"},
+	}
+	for _, tt := range tests {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			label := method + " " + tt.path
+			header := http.Header{}
+			if tt.accept != "" {
+				header.Set("Accept-Language", tt.accept)
+			}
+			res := do(t, h, method, tt.path, header)
+			if got := body(t, res); got != "" {
+				t.Errorf("%s: body = %q", label, got)
+			}
+			if res.StatusCode != http.StatusFound || res.Header.Get("Location") != tt.want {
+				t.Errorf("%s: %d to %q, want 302 to %q", label, res.StatusCode, res.Header.Get("Location"), tt.want)
+			}
+			if res.Header.Get("Cache-Control") != "no-store" {
+				t.Errorf("%s: Cache-Control = %q", label, res.Header.Get("Cache-Control"))
+			}
+			requireSecurityHeaders(t, label, res)
+		}
+		res := do(t, h, http.MethodPost, tt.path, nil)
+		_ = body(t, res)
+		if res.StatusCode != http.StatusMethodNotAllowed || res.Header.Get("Allow") != "GET, HEAD" {
+			t.Errorf("POST %s: %d, Allow %q", tt.path, res.StatusCode, res.Header.Get("Allow"))
+		}
+		requireSecurityHeaders(t, "POST "+tt.path, res)
+	}
+	// What is no legal path stays the app's.
+	for _, path := range []string{"/", "/fr/imprint", "/de/other", "/de/imprint/x", "/Imprint", "/documents/42"} {
+		res := do(t, h, http.MethodGet, path, nil)
+		if got := body(t, res); res.StatusCode != http.StatusOK || got != appIndex {
+			t.Errorf("%s: status %d, want index.html", path, res.StatusCode)
+		}
+	}
+}
+
+// TestAppLandingNeverTakesTheTargetFromTheRequest feeds hostile input and
+// expects the Location to hold the configured origin only.
+func TestAppLandingNeverTakesTheTargetFromTheRequest(t *testing.T) {
+	t.Parallel()
+	h := landingApp(t, nil).Handler()
+	for _, path := range []string{"/imprint", "/impressum", "/en/privacy", "/agb"} {
+		header := http.Header{}
+		header.Set("Accept-Language", "en, //evil.example;q=0.9")
+		header.Set("Cookie", "govue-language=https://evil.example")
+		header.Set("X-Forwarded-Host", "evil.example")
+		header.Set("X-Forwarded-Proto", "http")
+		header.Set("Referer", "https://evil.example/")
+		header.Set("Origin", "https://evil.example")
+		res := do(t, h, http.MethodGet, path+"?next=https://evil.example&url=//evil.example", header)
+		_ = body(t, res)
+		loc := res.Header.Get("Location")
+		if !strings.HasPrefix(loc, landing+"/") || strings.ContainsAny(loc, "?#\\") || strings.Contains(loc, "evil") {
+			t.Errorf("%s: Location = %q", path, loc)
+		}
+	}
+}
+
+// TestAppLandingAnswersAnUncleanPathInsideTheChain pins the answer for an
+// unclean path with an origin set: a 404 with the security headers, never a
+// redirect of the mux and never a Location.
+func TestAppLandingAnswersAnUncleanPathInsideTheChain(t *testing.T) {
+	t.Parallel()
+	h := landingApp(t, nil).Handler()
+	for _, target := range []string{
+		"//imprint", "//en/imprint", "/en//imprint", "/en/imprint//", "/./en/imprint", "/en/../imprint",
+		"/en/./privacy", "/impressum/.", "//evil.example/imprint", "/en%2fimprint", "/%2e%2e/de/imprint",
+	} {
+		res := do(t, h, http.MethodGet, target, nil)
+		_ = body(t, res)
+		if res.StatusCode != http.StatusNotFound || res.Header.Get("Location") != "" {
+			t.Errorf("%s: status %d, Location %q, want 404 without Location", target, res.StatusCode, res.Header.Get("Location"))
+		}
+		requireSecurityHeaders(t, target, res)
+	}
+}
+
+// TestAppLandingKeepsTheRateLimit pins that the locale forms count against
+// the limit, like every other route.
+func TestAppLandingKeepsTheRateLimit(t *testing.T) {
+	t.Parallel()
+	limit, err := middleware.NewRateLimit(middleware.RateLimitConfig{
+		Limiter:  ratelimit.New(1, time.Hour, 100),
+		ClientIP: clientip.NewResolver(nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := landingApp(t, func(c *frontend.Config) { c.RateLimit = limit }).Handler()
+	_ = body(t, do(t, h, http.MethodGet, "/robots.txt", nil))
+	for _, path := range []string{"/imprint", "/impressum", "/agb", "/de/imprint", "/en/privacy", "/en/terms"} {
+		res := do(t, h, http.MethodGet, path, nil)
+		_ = body(t, res)
+		if res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Location") != "" {
+			t.Errorf("%s after the burst: status %d, Location %q, want 429", path, res.StatusCode, res.Header.Get("Location"))
+		}
+		requireSecurityHeaders(t, path, res)
+	}
+}
+
+// TestAppLandingCarriesThePatternInLogAndMetrics pins the pattern of a locale
+// form redirect, and that the query reaches neither.
+func TestAppLandingCarriesThePatternInLogAndMetrics(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	cfg := appConfig(appBuildOf(), &logs)
+	cfg.App.Legal = &language.LegalConfig{Origin: landing}
+	s, err := frontend.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = body(t, do(t, s.Handler(), http.MethodGet, "/en/imprint?token=abc-4711-secret", nil))
+	var seen []any
+	for _, raw := range bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
+		var entry map[string]any
+		if json.Unmarshal(raw, &entry) == nil && entry["route"] != nil {
+			seen = append(seen, entry["route"])
+		}
+	}
+	if len(seen) != 1 || seen[0] != "GET /en/imprint" {
+		t.Errorf("routes = %v, want GET /en/imprint", seen)
+	}
+	if strings.Contains(logs.String(), "abc-4711-secret") {
+		t.Errorf("the log holds the query:\n%s", logs.String())
+	}
+	scrape := body(t, do(t, s.AdminHandler(), http.MethodGet, "/metrics", nil))
+	if !strings.Contains(scrape, `route="GET /en/imprint"`) || strings.Contains(scrape, "abc-4711-secret") {
+		t.Errorf("the metrics do not count the redirect by its pattern:\n%s", scrape)
+	}
+}
+
+// TestAppLandingRefusesWhatItCannotServe pins the start errors of an origin.
+func TestAppLandingRefusesWhatItCannotServe(t *testing.T) {
+	t.Parallel()
+	for _, origin := range []string{
+		"example.com", "ftp://example.com", "https://user:secret-4711@example.com", "https://example.com/path",
+		"https://example.com?q=secret-4711", "https://example.com#secret-4711",
+	} {
+		cfg := appConfig(appBuildOf(), io.Discard)
+		cfg.App.Legal = &language.LegalConfig{Origin: origin}
+		_, err := frontend.New(cfg)
+		if err == nil || !strings.Contains(err.Error(), "Config.App.Legal: language: invalid config") {
+			t.Errorf("Origin %q: error = %v", origin, err)
+			continue
+		}
+		if strings.Contains(err.Error(), "secret-4711") || strings.Contains(err.Error(), "example.com") {
+			t.Errorf("Origin %q: the error quotes the value: %v", origin, err)
+		}
+	}
+	// A locale form is a legal path with an origin, so a prefix of it is refused.
+	cfg := appConfig(appBuildOf(), io.Discard)
+	cfg.App.Legal = &language.LegalConfig{Origin: landing}
+	cfg.App.ReservedPrefixes = []string{"/en/"}
+	if _, err := frontend.New(cfg); err == nil || !strings.Contains(err.Error(), "Config.App.Legal serves /en/imprint") {
+		t.Errorf("a reserved /en/ with an origin: %v", err)
+	}
+	// Without an origin the locale forms belong to the app.
+	cfg.App.Legal = &language.LegalConfig{}
+	if _, err := frontend.New(cfg); err != nil {
+		t.Errorf("a reserved /en/ without an origin: %v", err)
+	}
+}

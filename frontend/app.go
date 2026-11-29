@@ -59,6 +59,13 @@ type AppConfig struct {
 	// chain and the rate limit of every other route, and a legal path is never
 	// answered with index.html. A path under a reserved prefix is refused. Nil
 	// serves no legal redirect and a legal path is a route of the app.
+	//
+	// With Legal.Origin set, an app that has no legal pages of its own sends
+	// them to its landing site: every Location is absolute, and the locale
+	// forms /de/imprint and the like redirect there as well, so the legal
+	// paths are never a route of the app. The redirects take the same security
+	// headers, recovery, metrics, access log and rate limit as every other
+	// route, and the target never takes anything from the request.
 	Legal *language.LegalConfig
 
 	// ReservedPrefixes are path prefixes beside /api/, which is always
