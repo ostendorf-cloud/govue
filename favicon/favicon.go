@@ -83,15 +83,25 @@ func (e *FileError) Error() string {
 func (e *FileError) Unwrap() error { return e.Err }
 
 // Icons is a checked favicon set. The zero value is not usable, get one from
-// Load or LoadDir.
+// Load or LoadDir. Icons is comparable, so == and a map key work: two values
+// are equal when their colours are equal and they share the route set of one
+// WithRouteThemeColors call, or both have none.
 type Icons struct {
 	themeColor string
 	// darkColor is the theme colour of the dark mode, empty for one colour
 	// in both modes.
 	darkColor string
 	// routes holds the theme colour pair of the pages that have their own,
-	// keyed by the path LinksFor gets. Nil for none.
-	routes map[string]ThemeColors
+	// keyed by the path LinksFor gets. Nil for none. It is a pointer so that
+	// Icons stays comparable, and the set behind it is never changed after
+	// WithRouteThemeColors built it.
+	routes *routeSet
+}
+
+// routeSet owns the map of a route theme colour pair per path. It is built
+// once and read only afterwards.
+type routeSet struct {
+	pairs map[string]ThemeColors
 }
 
 // ThemeColors is the theme colour pair of one page: Light for the light mode
@@ -146,10 +156,11 @@ func (i Icons) WithRouteThemeColors(routes map[string]ThemeColors) (Icons, error
 	if len(routes) == 0 {
 		return i, nil
 	}
-	i.routes = make(map[string]ThemeColors, len(routes))
+	set := &routeSet{pairs: make(map[string]ThemeColors, len(routes))}
 	for route, pair := range routes {
-		i.routes[route] = pair
+		set.pairs[route] = pair
 	}
+	i.routes = set
 	return i, nil
 }
 
@@ -227,8 +238,10 @@ func (i Icons) Links() string {
 // gets exactly what Links returns. The path is matched as given, so the caller
 // passes the same form it put into the map.
 func (i Icons) LinksFor(path string) string {
-	if pair, ok := i.routes[path]; ok {
-		return i.linksWith(pair.Light, pair.Dark)
+	if i.routes != nil {
+		if pair, ok := i.routes.pairs[path]; ok {
+			return i.linksWith(pair.Light, pair.Dark)
+		}
 	}
 	return i.Links()
 }

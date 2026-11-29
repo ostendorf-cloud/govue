@@ -168,6 +168,61 @@ func TestWithRouteThemeColorsAcceptsNoRoutes(t *testing.T) {
 	}
 }
 
+// This declaration fails to compile when Icons stops being comparable, which
+// would break == and a map key in consumer code.
+var _ = map[favicon.Icons]struct{}{}
+
+func TestIconsStayComparable(t *testing.T) {
+	site, _ := darkIcons(t)
+	one, err := site.WithRouteThemeColors(map[string]favicon.ThemeColors{"/a": {Light: routeLight, Dark: routeDark}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := site.WithRouteThemeColors(map[string]favicon.ThemeColors{"/b": {Light: routeLight, Dark: routeDark}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recolored, err := site.WithDarkThemeColor("#000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := one
+	routedAndRecolored, err := one.WithDarkThemeColor("#000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := one.WithDarkThemeColor("#000")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		a, b favicon.Icons
+		want bool
+	}{
+		{"without routes, same value", site, site, true},
+		{"with routes, a copy", one, copied, true},
+		{"with routes and a colour, built twice", routedAndRecolored, again, true},
+		{"routes against none", one, site, false},
+		{"other routes", one, other, false},
+		{"other dark colour", site, recolored, false},
+		{"dark colour on routes", one, routedAndRecolored, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.a == tt.b; got != tt.want {
+				t.Errorf("a == b is %v, want %v", got, tt.want)
+			}
+		})
+	}
+
+	seen := map[favicon.Icons]string{one: "one", other: "other"}
+	if seen[copied] != "one" || seen[other] != "other" || seen[site] != "" {
+		t.Errorf("Icons as a map key gave %q, %q, %q", seen[copied], seen[other], seen[site])
+	}
+}
+
 func TestPageWithARoutePairPassesTheChecks(t *testing.T) {
 	site, public := darkIcons(t)
 	icons, err := site.WithRouteThemeColors(map[string]favicon.ThemeColors{"/a": {Light: routeLight, Dark: routeDark}})

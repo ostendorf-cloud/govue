@@ -270,7 +270,10 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 
-	opts := append(append([]themeboot.Option(nil), cfg.ThemeBoot...), themeboot.WithFavicon(icons))
+	// A WithPath in ThemeBoot must not reach the 404 pages: they take the site
+	// pair, and loadPage sets the path of each sitemap page itself.
+	opts := append(append([]themeboot.Option(nil), cfg.ThemeBoot...),
+		themeboot.WithFavicon(icons), themeboot.WithPath(""))
 	s, err := loadSite(cfg.Build, codes, def, opts, publicFiles, cfg.ServeSourceMaps)
 	if err != nil {
 		return nil, err

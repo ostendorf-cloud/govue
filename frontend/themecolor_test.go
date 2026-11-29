@@ -155,6 +155,31 @@ func TestPagesCarryTheThemeColorPairOfTheirRoute(t *testing.T) {
 	}
 }
 
+// TestThemeBootPathDoesNotReachThe404Page: a WithPath a site puts into
+// ThemeBoot is no page of its own, so the 404 pages keep the site pair.
+func TestThemeBootPathDoesNotReachThe404Page(t *testing.T) {
+	cfg := testConfig(buildOf(routes), io.Discard)
+	cfg.ThemeColorDark = darkColor
+	cfg.ThemeColorRoutes = map[string]favicon.ThemeColors{"/de/imprint": {Light: routeLight, Dark: routeDark}}
+	cfg.ThemeBoot = append(cfg.ThemeBoot, themeboot.WithPath("/de/imprint"))
+	s, err := frontend.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := body(t, do(t, s.Handler(), http.MethodGet, "/de/missing", nil))
+	if !strings.Contains(missing, lightTag(themeColor)) || strings.Contains(missing, routeLight) {
+		t.Errorf("the 404 page does not carry the site pair: %s", missing)
+	}
+	imprint := body(t, do(t, s.Handler(), http.MethodGet, "/de/imprint", nil))
+	if !strings.Contains(imprint, lightTag(routeLight)) {
+		t.Errorf("the page lost its own pair: %s", imprint)
+	}
+	privacy := body(t, do(t, s.Handler(), http.MethodGet, "/de/privacy", nil))
+	if !strings.Contains(privacy, lightTag(themeColor)) || strings.Contains(privacy, routeLight) {
+		t.Errorf("a page without an entry does not carry the site pair: %s", privacy)
+	}
+}
+
 // TestRoutePairsLeaveTheHashAndTheIconFilesAlone: the colours live in the
 // tags, so one hash covers every page, and the favicon files are the same
 // bytes for every route.
