@@ -3240,6 +3240,28 @@ try {
   AUTH PLAIN string a server may echo. It can echo an address, so it never goes to a client.
 - Tests run the dialogue over `net.Pipe` with a fake server and a test certificate, through the
   `DialContext` field. AGENTS.md says no socket, so none is opened.
+- `MailboxKey` folds the spellings of one mailbox into one key, so a consumer can recognise a
+  second sign up with a variant of an address. The key is for comparing and counting. It is not
+  an address, and a message always goes to the address as the visitor gave it: `Build` never
+  folds. The key is the address in lower case. For a domain on a fixed list, a `+tag` at the end
+  of the local part and every dot of the local part go as well. Any other domain keeps its local
+  part, because `a.da@` and `ada@` are two mailboxes at most providers, and a silent fold would
+  merge two people.
+- The list holds `gmail.com` only, and a rule joins it with a source. Dots: Gmail Help article
+  7436150, "Emails sent to any dotted version of your address will only go to you". Plus tags:
+  Gmail Help article 12096, section "Use Gmail aliases", where `janedoe+school@gmail.com` goes
+  to `janedoe@gmail.com`. A Google Workspace domain on its own name is not recognised from the
+  name, and the same article says dots change the address there, so it is not folded.
+- `googlemail.com` is not on the list. The Gmail Community says it reaches the same mailbox, but
+  no Gmail Help article that was read says so, so no rule is written for it until one is found.
+  Providers that fold plus tags or dots too, such as Fastmail, Outlook.com and Proton Mail, are
+  not on the list either, until a source for the rule is read. Adding one is a line in
+  `foldedProviders` and a test case.
+- `MailboxKey` expects an address that `Build` or the caller already validated. Input with no
+  local part or no domain comes back in lower case and unfolded, as does a local part that would
+  fold to nothing. `optin` keeps its own mailbox fold (lower case, `+tag` removed for every
+  domain, no dots) and does not call `MailboxKey` yet, see "Limits" under "Waitlist with double
+  opt-in".
 - Stays in the consumer: the recipient, the sender address, the subject and body text, the rate
   limits, and the privacy text. The package doc lists what a privacy text can quote.
 - Out of scope: attachments, HTML bodies, DKIM signing, a queue and retries.
@@ -3531,7 +3553,8 @@ try {
   folded. `a.da@gmail.com` and `ada@gmail.com` reach one inbox with a budget each, and there are
   many such variants. The real bound per inbox is therefore the global ceiling, 50 confirmation
   mails per hour per process by default, not 3 per counting period. Folding dots for every domain
-  would merge distinct mailboxes at providers where dots matter.
+  would merge distinct mailboxes at providers where dots matter. `mail.MailboxKey` folds the
+  Gmail variants for the one listed provider, see "Mail", and `optin` does not use it yet.
 - Global: a ceiling of 50 confirmation mails per hour, per process, never refunded, as in
   `contact`.
 - Confirm has a per client limit as well, 10 per minute. With 256 bits a token cannot be
