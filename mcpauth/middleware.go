@@ -1,0 +1,112 @@
+// Copyright 2026 Simon Ostendorf
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpauth
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/ostendorf-cloud/govue/api"
+	"github.com/ostendorf-cloud/govue/clientip"
+	"github.com/ostendorf-cloud/govue/internal/bearer"
+	"github.com/ostendorf-cloud/govue/internal/origin"
+)
+
+// tokenKey is the context key of the authenticated token.
+type tokenKey struct{}
+
+// FromContext returns the token Middleware authenticated for this request. It
+// reports false on a request that did not pass through the middleware.
+func FromContext(ctx context.Context) (Token, bool) {
+	t, ok := ctx.Value(tokenKey{}).(Token)
+	return t, ok
+}
+
+// Middleware returns next behind the guard. Every refusal is answered here in
+// the error shape of the api package, and next runs only for a request with a
+// listed or absent Origin and a usable token, which FromContext returns.
+//
+// It belongs on the handler registered on the mux, like middleware.RateLimit,
+// so the access log carries the route pattern.
+func (g *Guard) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The Origin check comes first and spends nothing: a page in a
+		// browser is refused before it can try a token.
+		if !g.originAllowed(r.Header) {
+			api.WriteError(w, r, api.PermissionDenied("forbidden origin"))
+			return
+		}
+
+		token, ok := g.authenticate(r)
+		if !ok {
+			// A failure, a store error included, costs the client address.
+			// The lookup has already run, so an empty budget only turns the
+			// 401 into a 429, and it says nothing about the token either way.
+			if allowed, wait := g.failures.Take(clientip.Key(g.clientIP.Resolve(r))); !allowed {
+				api.WriteError(w, r, api.TooManyRequests(wait))
+				return
+			}
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			api.WriteError(w, r, api.Unauthenticated("unauthorized"))
+			return
+		}
+
+		if g.calls != nil {
+			if allowed, wait := g.calls.Take(token.ID); !allowed {
+				api.WriteError(w, r, api.TooManyRequests(wait))
+				return
+			}
+		}
+
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenKey{}, token)))
+	})
+}
+
+// authenticate finds the usable token of a request. Every way to fail is the
+// same false, so the caller cannot tell a missing header from a revoked
+// token.
+func (g *Guard) authenticate(r *http.Request) (Token, bool) {
+	kind, value := bearer.Classify(r.Header)
+	if kind != bearer.Bearer {
+		return Token{}, false
+	}
+	h, ok := g.parse(value)
+	if !ok {
+		return Token{}, false
+	}
+
+	token, err := g.store.FindByHash(r.Context(), h)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) {
+			g.logger.ErrorContext(r.Context(), "look up an api token", "error", err)
+		}
+		return Token{}, false
+	}
+	// A token with no id or no owner is a bug of the adapter. It is refused,
+	// because the id keys the budget and the audit row.
+	if token.ID == "" || token.Owner == "" {
+		g.logger.ErrorContext(r.Context(), "look up an api token", "error", "the store returned a token without id or owner")
+		return Token{}, false
+	}
+	return token, token.Usable(g.now())
+}
+
+// originAllowed applies the Origin rule. A request with no Origin header is
+// allowed: an MCP client is not a browser and sends none. A request that
+// carries one is allowed only when every value is on the list, so a page in
+// a browser cannot reach the endpoint unless the operator named it. The value
+// "null" and anything that is not an origin are never on the list.
+func (g *Guard) originAllowed(h http.Header) bool {
+	for _, value := range h.Values("Origin") {
+		got, err := origin.Normalize(value)
+		if err != nil {
+			return false
+		}
+		if _, ok := g.origins[got]; !ok {
+			return false
+		}
+	}
+	return true
+}

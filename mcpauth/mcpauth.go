@@ -1,0 +1,308 @@
+// Copyright 2026 Simon Ostendorf
+// SPDX-License-Identifier: Apache-2.0
+
+// Package mcpauth holds the guard in front of an MCP server endpoint, the
+// part every product repeats: API tokens, the Origin check, the limits and
+// the audit hook. It carries no protocol, no tool and no rule of a product.
+// The product keeps its tools, its scopes and its store.
+//
+// A token is minted by Guard.Mint as the prefix and 256 random bits in
+// base64url. Only its SHA-256 hash is stored, so a database read gives no
+// working token. The hash is enough to look a token up because the secret is
+// random and long, not a password a person chose, and a slow hash would only
+// cost time on every request. The secret is shown once, to the person who
+// minted it.
+//
+// Guard.Middleware answers a request in this order, and each step spends
+// nothing the step before it refused:
+//
+//  1. A request with an Origin header that is not on the list gets 403. A
+//     request with no Origin header is not from a browser page and passes.
+//  2. A request with no usable token gets one 401. A missing header, a second
+//     Authorization header, a malformed secret, an unknown, a revoked and an
+//     expired token are the same bytes. Every such failure spends from the
+//     budget of the client address, and an empty budget gives 429. The budget
+//     is spent after the store lookup. An address with an empty budget still
+//     costs one lookup per request, and a correct secret from it still passes.
+//     The budget turns a 401 into a 429 and limits the noise. The 256 bit
+//     secret is what protects a token.
+//  3. A valid token spends from its own call budget, if one is set, and an
+//     empty budget gives 429. Nothing else is limited here.
+//
+// The handler behind it reads the token with FromContext, checks its scope
+// with Guard.Allows and records a change with Audit. A scope that falls short
+// is not a 401: the token is fine and the product says what it may not do.
+//
+// The package imports no session, no CSRF protector and no cookie. A bearer
+// token is never a cookie, so the CSRF check has nothing to do on this
+// endpoint.
+package mcpauth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/ostendorf-cloud/govue/clientip"
+	"github.com/ostendorf-cloud/govue/internal/origin"
+	"github.com/ostendorf-cloud/govue/ratelimit"
+)
+
+// secretBytes is the random part of a secret, in bytes.
+const secretBytes = 32
+
+// maxPrefix bounds a prefix, so the secret stays one short line.
+const maxPrefix = 16
+
+// ErrNotFound is what a Store returns when no token matches. A lookup that
+// fails any other way is an infrastructure fault and is logged.
+var ErrNotFound = errors.New("mcpauth: token not found")
+
+// ErrInvalid is a call the guard refuses: a Mint with no owner, no scope or no
+// lifetime, and an audit hook of a token with no id or no owner.
+var ErrInvalid = errors.New("mcpauth: invalid token request")
+
+// Scope is what a token may do. The names belong to the product, such as
+// "read" and "write". The guard compares them through Config.Covers and
+// holds no list of its own.
+type Scope string
+
+// Token is a bearer credential a client uses to act as one account. It never
+// holds the secret or the hash: the secret is shown once at the mint and the
+// hash is written once and read only by the lookup.
+type Token struct {
+	// ID is the product's id of the token, never empty once stored. The audit
+	// row and the per token budget use it.
+	ID string
+	// Owner is the account the token acts as. It is the key a product uses
+	// for a budget per account.
+	Owner string
+	// Name is the label its owner gave it.
+	Name  string
+	Scope Scope
+	// ExpiresAt is required. A token that never expires is a credential
+	// nobody remembers to revoke.
+	ExpiresAt time.Time
+	// RevokedAt is nil until the owner revokes the token. A revoked token
+	// stays as a row, so the audit log keeps something to point at.
+	RevokedAt *time.Time
+	CreatedAt time.Time
+}
+
+// Usable reports whether the token authenticates a request at the given
+// time: not revoked and not yet expired.
+func (t Token) Usable(at time.Time) bool {
+	return t.RevokedAt == nil && at.Before(t.ExpiresAt)
+}
+
+// Store is the product's table of tokens. The guard calls three methods and
+// the product keeps everything else, such as the list a person sees, the
+// limit of live tokens and the scope of an account (a row level security
+// scope, a tenant) inside its own adapter.
+//
+// No method returns a hash, and the secret never reaches a Store.
+type Store interface {
+	// Create stores t with the hash of its secret and returns the stored
+	// token, with the ID and the CreatedAt the product assigns.
+	Create(ctx context.Context, t Token, hash []byte) (Token, error)
+	// FindByHash is the one lookup that runs before any account is known,
+	// because a request carries a token and no account. It returns the row
+	// whatever its state and ErrNotFound when no token has that hash. The
+	// guard decides with Token.Usable.
+	//
+	// Any other error answers 401 like a failed check, spends from the
+	// failure budget and is logged unchanged, so an adapter error must not
+	// carry the hash.
+	FindByHash(ctx context.Context, hash []byte) (Token, error)
+	// Revoke sets the revocation time once. A token that is already revoked,
+	// and one the caller may not touch, both report ErrNotFound.
+	Revoke(ctx context.Context, id string, at time.Time) error
+}
+
+// Config configures New.
+type Config struct {
+	// Store is required.
+	Store Store
+	// Logger is required. A lookup that fails other than with ErrNotFound is
+	// logged by its error, never with a token or a hash.
+	Logger *slog.Logger
+	// Prefix starts every secret, such as "cbt_". It lets a person and a
+	// secret scanner recognise one. It is 1 to 16 letters, digits and
+	// underscores.
+	Prefix string
+	// FailedAttempts is the failure budget per client address. A failed token
+	// check spends from it after the store lookup, and an empty budget turns
+	// the 401 into a 429. It does not limit guesses or lookups: an address
+	// with an empty budget still costs one lookup per request, and a correct
+	// secret from it still passes. It limits the noise, and the 256 bit
+	// secret is what protects a token. Required. A valid token spends
+	// nothing from it.
+	FailedAttempts *ratelimit.Limiter
+	// ClientIP resolves the address FailedAttempts keys on. Nil trusts no
+	// proxy, so a product behind a reverse proxy must set it, otherwise
+	// every client shares one failure budget.
+	ClientIP *clientip.Resolver
+	// Calls limits the requests of one token, keyed by Token.ID. Nil sets no
+	// limit. A limit per account or per tool is the product's own use of
+	// ratelimit.
+	Calls *ratelimit.Limiter
+	// Origins lists the browser origins that may call the endpoint, each as
+	// scheme://host[:port]. The match is exact and ignores case. Empty means
+	// no browser origin is allowed. An entry with a path, a wildcard,
+	// credentials or a value that is not an origin is refused.
+	Origins []string
+	// Covers reports whether a token of scope held may do what needs scope
+	// need. Nil means the scopes must be equal. A product where write
+	// includes read passes its own rule.
+	Covers func(held, need Scope) bool
+	// Now is the clock tokens are checked and minted against. Nil is
+	// time.Now.
+	Now func() time.Time
+}
+
+// Guard authenticates the requests of an MCP endpoint and mints and revokes
+// its tokens. It is safe for concurrent use.
+type Guard struct {
+	store    Store
+	logger   *slog.Logger
+	prefix   string
+	failures *ratelimit.Limiter
+	clientIP *clientip.Resolver
+	calls    *ratelimit.Limiter
+	origins  map[string]struct{}
+	covers   func(held, need Scope) bool
+	now      func() time.Time
+}
+
+// New validates cfg and returns the guard. An error names the field and
+// never quotes its value.
+func New(cfg Config) (*Guard, error) {
+	switch {
+	case cfg.Store == nil:
+		return nil, errors.New("mcpauth: Store is required")
+	case cfg.Logger == nil:
+		return nil, errors.New("mcpauth: Logger is required")
+	case cfg.FailedAttempts == nil:
+		return nil, errors.New("mcpauth: FailedAttempts is required, a guard with no failure budget is not offered")
+	case !validPrefix(cfg.Prefix):
+		return nil, errors.New("mcpauth: Prefix must be 1 to 16 letters, digits and underscores")
+	}
+
+	origins := make(map[string]struct{}, len(cfg.Origins))
+	for i, raw := range cfg.Origins {
+		if strings.Contains(raw, "*") {
+			return nil, fmt.Errorf("mcpauth: Origins[%d] must not hold a wildcard", i)
+		}
+		got, err := origin.Normalize(raw)
+		if err != nil {
+			return nil, fmt.Errorf("mcpauth: Origins[%d]: %w", i, err)
+		}
+		origins[got] = struct{}{}
+	}
+
+	g := &Guard{
+		store:    cfg.Store,
+		logger:   cfg.Logger,
+		prefix:   cfg.Prefix,
+		failures: cfg.FailedAttempts,
+		clientIP: cfg.ClientIP,
+		calls:    cfg.Calls,
+		origins:  origins,
+		covers:   cfg.Covers,
+		now:      cfg.Now,
+	}
+	if g.clientIP == nil {
+		g.clientIP = clientip.NewResolver(nil)
+	}
+	if g.covers == nil {
+		g.covers = func(held, need Scope) bool { return held == need }
+	}
+	if g.now == nil {
+		g.now = time.Now
+	}
+	return g, nil
+}
+
+func validPrefix(p string) bool {
+	if p == "" || len(p) > maxPrefix {
+		return false
+	}
+	for i := range len(p) {
+		c := p[i]
+		letter := 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+		if !letter && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// Mint creates a token and returns its secret, which the caller shows once
+// and never stores, and the stored token. It sets ExpiresAt from lifetime,
+// which must be positive, and ignores any ID, CreatedAt and RevokedAt of t.
+// Owner and Scope are required. Which scopes exist, how long a lifetime may
+// be and how many live tokens an account holds are the product's checks, made
+// before the call.
+func (g *Guard) Mint(ctx context.Context, t Token, lifetime time.Duration) (string, Token, error) {
+	if t.Owner == "" || t.Scope == "" || lifetime <= 0 {
+		return "", Token{}, fmt.Errorf("mcpauth: mint: %w", ErrInvalid)
+	}
+
+	raw := make([]byte, secretBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", Token{}, fmt.Errorf("mcpauth: read random bytes: %w", err)
+	}
+	secret := g.prefix + base64.RawURLEncoding.EncodeToString(raw)
+
+	t.ID, t.CreatedAt, t.RevokedAt = "", time.Time{}, nil
+	t.ExpiresAt = g.now().Add(lifetime).UTC()
+
+	stored, err := g.store.Create(ctx, t, hash(secret))
+	if err != nil {
+		return "", Token{}, fmt.Errorf("mcpauth: store the token: %w", err)
+	}
+	return secret, stored, nil
+}
+
+// Revoke revokes the token with this id at the guard's clock. The error wraps
+// ErrNotFound when there is no such token, or it is already revoked, or the
+// store holds it for another account.
+func (g *Guard) Revoke(ctx context.Context, id string) error {
+	if err := g.store.Revoke(ctx, id, g.now().UTC()); err != nil {
+		return fmt.Errorf("mcpauth: revoke the token: %w", err)
+	}
+	return nil
+}
+
+// Allows reports whether t may do what needs scope need. An empty need is a
+// bug of the caller and is never allowed.
+func (g *Guard) Allows(t Token, need Scope) bool {
+	return need != "" && g.covers(t.Scope, need)
+}
+
+// hash is the SHA-256 of a secret.
+func hash(secret string) []byte {
+	sum := sha256.Sum256([]byte(secret))
+	return sum[:]
+}
+
+// parse reports whether value is shaped like a secret of this guard and
+// returns its hash. A value of any other shape cannot be a secret, so the
+// caller refuses it without a lookup. The check reads nothing the store
+// holds, so it says nothing about whether a token exists.
+func (g *Guard) parse(value string) ([]byte, bool) {
+	want := len(g.prefix) + base64.RawURLEncoding.EncodedLen(secretBytes)
+	if len(value) != want || !strings.HasPrefix(value, g.prefix) {
+		return nil, false
+	}
+	if _, err := base64.RawURLEncoding.DecodeString(value[len(g.prefix):]); err != nil {
+		return nil, false
+	}
+	return hash(value), true
+}

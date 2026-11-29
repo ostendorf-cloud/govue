@@ -91,10 +91,11 @@ repeated here.
 - `web/` also holds a theme generator (`web/src/theme/`, run through
   `web/scripts/generate-theme.ts`) that derives an accessible theme from a consumer's own seed
   colours, never committed here.
-- Twenty-five Go packages live at the module root: `account`, `analytics`, `api`, `appassoc`,
+- Twenty-six Go packages live at the module root: `account`, `analytics`, `api`, `appassoc`,
   `clientip`, `contact`, `csrf`, `database`, `envconf`, `favicon`, `frontend`, `health`,
-  `httpserver`, `language`, `logging`, `mail`, `metrics`, `middleware`, `oidc`, `optin`,
-  `passkey`, `pow`, `ratelimit`, `session`, `themeboot`.
+  `httpserver`, `language`, `logging`, `mail`, `mcpauth`, `metrics`, `middleware`, `oidc`,
+  `optin`, `passkey`, `pow`, `ratelimit`, `session`, `themeboot`. `mcpauth/AGENTS.md` holds
+  the rules of the MCP endpoint guard.
 - `frontend` is the frontend image of a site that splits frontend and API: `New` reads the
   Vite build with the prerender output into memory and refuses a build without a 404 page or a
   legal page per language, `Run` serves it with the admin listener. Every path that answers 200

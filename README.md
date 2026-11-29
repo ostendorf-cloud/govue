@@ -24,6 +24,10 @@ Two halves, one repository, one version:
   its default mail body follow the page language, English and German built in.
   Signed, single use proof of work challenges that slow bots down, with no cookie and nothing
   stored about a visitor (`pow`).
+  The guard in front of an MCP endpoint: API tokens stored as a hash, the Origin check, a
+  failure budget per client address and a limit on calls per token, and an audit hook (`mcpauth`,
+  see
+  [MCP endpoint guard](#mcp-endpoint-guard)).
   Every package is importable on its own.
 - A Vue package with components and a design token contract, so an application themes itself by
   filling that contract instead of inventing a palette. It carries the account forms
@@ -576,6 +580,42 @@ const form = useForm({
 A 413 or 415 from the server arrives as an `ApiError` with the code `request_too_large` or
 `unsupported_media_type`. Field details of the answer land on the field like with a JSON call.
 `ApiClient` has a new method, so an app that fakes the whole interface in a test adds `upload`.
+
+### MCP endpoint guard
+
+`mcpauth` guards an MCP server endpoint. It holds no protocol, no tool and no scope list: the
+product keeps those, and implements `mcpauth.Store`, three methods over its own token table.
+
+```go
+guard, err := mcpauth.New(mcpauth.Config{
+    Store:          store,                                  // the product's table
+    Logger:         logger,
+    Prefix:         "acme_",                                // every secret starts with it
+    FailedAttempts: ratelimit.New(10, time.Minute, 10_000), // per client address
+    Calls:          ratelimit.New(60, time.Minute, 10_000), // per token, optional
+    Origins:        []string{"https://app.example.com"},    // browser origins, none by default
+})
+mux.Handle("POST /mcp", guard.Middleware(mcpHandler))
+
+secret, token, err := guard.Mint(ctx, mcpauth.Token{Owner: userID, Name: "laptop", Scope: "read"}, 30*24*time.Hour)
+```
+
+- `Mint` returns the secret once. Only its SHA-256 is stored.
+- A request with no Origin header passes. One with an Origin not on the list answers 403 before
+  any token is read. The list is the same rule as `LegalConfig.Origin`, and `null` is refused.
+- A missing, malformed, unknown, revoked or expired token gets one identical 401. Each failure
+  spends from the budget of the client address after the store lookup, and an empty budget
+  answers 429 with `Retry-After`. The budget limits the noise, not the guesses: an address with an
+  empty budget still costs one lookup per request, and a correct secret from it still passes. The
+  256 bit secret is what protects a token. A valid token spends nothing from the budget.
+- A product behind a reverse proxy sets `Config.ClientIP`. With `nil` the guard trusts no proxy,
+  so every client shares one failure budget.
+- The handler reads the token with `mcpauth.FromContext`, checks `guard.Allows(token, need)` and
+  answers a shortfall itself. `Config.Covers` sets whether one scope includes another.
+- `mcpauth.Audit(recorder, token)` returns the hook a change calls inside its transaction. A
+  failed hook rolls the change back. The entry names the token and holds no secret.
+
+The package doc and `docs/concepts/govue.md#mcp-endpoint-guard` have the full contract.
 
 ## Heading levels
 
