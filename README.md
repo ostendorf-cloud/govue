@@ -400,6 +400,19 @@ err := language.HandleLegal(mux, language.LegalConfig{}, nil) // Terms: true for
 
 Register the catch-all without a method, `mux.Handle("/", ...)`. A `GET /` catch-all panics.
 
+An agreement document, such as a data processing agreement, has its own page type. Pass `agreement`
+in the pages next to `imprint` and `privacy`, and render it with `GovueAgreementPage`. It takes the
+site's own text as data and shows the parties, the numbered sections and the open notes under one
+h1. The page is at `/<code>/agreement`, in the sitemap, with no redirect and no Go setting:
+
+```vue
+<GovueAgreementPage
+  :parties="[{ role: 'Controller', name: 'Example Inc.', lines: ['1 Sample Street'] }]"
+  :sections="[{ heading: 'Subject matter', clauses: ['The text of the first clause.'] }]"
+  :notes="[{ ref: 'Section 1', text: 'Still to settle.' }]"
+/>
+```
+
 After the prerender, `govue-check-legal --dir dist` fails the build when the imprint or privacy page
 is missing in a language, or when a prerendered page lacks a link to the imprint, the privacy page
 or, where the site has one, the terms page of its own language. The route table and the rules are in

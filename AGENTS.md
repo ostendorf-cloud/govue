@@ -66,15 +66,16 @@ repeated here.
   lives in `web/src/components/` with the other components.
   A visitor-facing default text goes into both catalogues under `govue.`, never into a
   component as a string. A text prop stays as an override.
-  The legal pages (`language.HandleLegal`, `GovueLegalPage`, `govue-check-legal`) are structure
-  only: govue never ships an imprint, privacy or terms text. The same holds for the consent text
-  of `GovueContactForm`: there is no catalogue default. With `requireConsent` the site sets
-  `consentLabel` or fills the `consent` slot, and without one the form renders nothing and warns
-  in development. With `requireConsent` the request carries `consent`, the state of the box, and
-  without it no `consent` key. German has a formal catalogue, `deFormal.ts`, with the keys of
-  `de.ts`. `createGovueI18n({ formality: 'formal' })` loads it under the locale `de`, so it is
-  never a second language in `catalogues.ts` or the switch. A test fails on a missing key in
-  either and on "du" in the formal one.
+  The legal pages (`language.HandleLegal`, `GovueLegalPage`, `GovueAgreementPage`,
+  `govue-check-legal`) are structure only: govue never ships an imprint, privacy, terms or
+  agreement text. The same holds for the consent text of `GovueContactForm`: there is no
+  catalogue default. With `requireConsent` the site sets `consentLabel` or fills the `consent`
+  slot, and without one the form renders nothing and warns in development. With `requireConsent`
+  the request carries `consent`, the state of the box, and without it no `consent` key. German
+  has a formal catalogue, `deFormal.ts`, with the keys of `de.ts`.
+  `createGovueI18n({ formality: 'formal' })` loads it under the locale `de`, so it is never a
+  second language in `catalogues.ts` or the switch. A test fails on a missing key in either and
+  on "du" in the formal one.
 - `web/example/` is the example site: the placeholder legal pages, the contact page, and the
   start and hero pages that show the solid and the overlay header. Its shared header has the
   cycle theme button and the other language link below 1024px, the compact theme switch and

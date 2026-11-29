@@ -2365,6 +2365,19 @@ try {
   headings start at h2. The switch goes to the same page in the other language. `GovueFooter`
   takes `legal`, a list of pages, and links them first in the active language. The texts live
   under `govue.legal` in both catalogues.
+- An agreement document, such as a data processing agreement, is a fourth, optional page:
+  `agreement` in `LegalPages`, at `/<code>/agreement`. `legalRouteDefs` and `legalRoutes` list it
+  only when the site passes it, after terms, so it is prerendered and in `sitemap.xml` like the
+  others. It has no short alias, no `language.HandleLegal` entry and no `Config` field: the
+  frontend serves every page of the sitemap, and `govue-check-legal` neither requires it nor
+  checks it. `GovueAgreementPage` is the page type, built on `GovueLegalPage`. It takes
+  `sections` (a heading and clauses, numbered `1` and `1.1` by position), `parties` (role, name
+  and lines) and `notes` (an optional reference and a text) as plain data, and renders the parties,
+  each section and the notes under their own h2 below the one h1, in that order. A list with no
+  entry leaves its block out, and the default slot sits between the sections and the notes. Every
+  text is escaped, never markup, and the colours are role tokens only. The block headings
+  and the h1 default to `govue.agreement` and `govue.legal.title.agreement`, and every one is a
+  prop. govue ships no agreement text. The sites own it, like every legal text.
 - `govue-check-legal --dir <out-dir>` runs after the prerender. It fails when the imprint or the
   privacy page is missing in a language, carries another `lang`, or is not in `sitemap.xml`,
   which the server serves from, or when the sitemap names more than one origin. Comments in the
