@@ -13,6 +13,7 @@ import (
 
 	"github.com/ostendorf-cloud/govue/api"
 	"github.com/ostendorf-cloud/govue/logging"
+	"github.com/ostendorf-cloud/govue/ratelimit"
 )
 
 // DefaultMaxBodyBytes is the body limit of every handler when
@@ -181,6 +182,17 @@ type HandlerConfig struct {
 	// needs Ceiling, since the skip is its only use. Nil is off: no cookie is
 	// read or set.
 	KnownDevices *KnownDevices
+
+	// AccountLimiter limits the wrong current passwords of the password
+	// change per account, under the key [WrongPasswordKey]. A stolen session
+	// sits behind one client address, so the per client limit alone does not
+	// stop it from guessing the password. The handler peeks the key before it
+	// derives, answers 429 with Retry-After for an account over its budget,
+	// and takes one token only after a wrong password. A right password
+	// spends nothing. Share the one limiter with every other route that checks
+	// the same password, so they share one budget. Nil means no per account
+	// limit, which is the behaviour without this field.
+	AccountLimiter *ratelimit.Limiter
 }
 
 // Handlers are the HTTP handlers of local accounts: signup, TOTP
@@ -220,6 +232,7 @@ type Handlers struct {
 	maxBodyBytes int64
 	ceiling      func(r *http.Request, login string) error
 	devices      *KnownDevices
+	limiter      *ratelimit.Limiter
 }
 
 // NewHandlers validates cfg and returns the handlers. Like the other
@@ -275,6 +288,7 @@ func NewHandlers(cfg HandlerConfig) (*Handlers, error) {
 		maxBodyBytes: limit,
 		ceiling:      cfg.Ceiling,
 		devices:      cfg.KnownDevices,
+		limiter:      cfg.AccountLimiter,
 	}, nil
 }
 
@@ -423,6 +437,16 @@ func (h *Handlers) ChangePassword() http.Handler {
 			return err
 		}
 
+		// An account over its budget is refused before any derivation, so a
+		// thief gets no answer about the password and costs no hashing.
+		var budgetKey string
+		if h.limiter != nil {
+			budgetKey = WrongPasswordKey(id.ID)
+			if allowed, wait := h.limiter.Peek(budgetKey); !allowed {
+				return api.TooManyRequests(wait)
+			}
+		}
+
 		err = h.service.ChangePassword(r.Context(), id, req.CurrentPassword, req.NewPassword)
 
 		switch {
@@ -447,6 +471,12 @@ func (h *Handlers) ChangePassword() http.Handler {
 		case errors.Is(err, ErrStale):
 			return api.New(http.StatusConflict, CodeStale, messageStale)
 		case errors.Is(err, ErrInvalidCredentials):
+			if h.limiter != nil {
+				// The one place a token is spent. Take reports a race lost
+				// to a concurrent attempt, and the refusal stands either way.
+				_, _ = h.limiter.Take(budgetKey)
+			}
+
 			return api.New(http.StatusForbidden, CodeInvalidCredentials, messageWrongCurrent)
 		case errors.Is(err, ErrPasswordTooShort):
 			return api.Invalid("the new password is too short").WithDetails(map[string]any{"new_password": DetailTooShort})
