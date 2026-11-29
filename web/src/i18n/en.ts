@@ -86,13 +86,19 @@ const en: MessageTree = {
         imprint: 'Imprint',
         privacy: 'Privacy',
         terms: 'Terms',
+        agreement: 'Agreement',
       },
       title: {
         imprint: 'Imprint',
         privacy: 'Privacy policy',
         terms: 'Terms and conditions',
+        agreement: 'Agreement',
       },
       back: 'Back to the start page',
+    },
+    agreement: {
+      parties: 'Parties',
+      notes: 'Open notes',
     },
     account: {
       field: {

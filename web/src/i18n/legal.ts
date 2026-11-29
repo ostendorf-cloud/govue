@@ -19,19 +19,23 @@ import { localeCodes, type LocaleCode } from './catalogues'
 import type { RouteDef } from './routes'
 
 /** The legal pages in the order a footer lists them. */
-export const LEGAL_PAGES = ['imprint', 'privacy', 'terms'] as const
+export const LEGAL_PAGES = ['imprint', 'privacy', 'terms', 'agreement'] as const
 
 export type LegalPage = (typeof LEGAL_PAGES)[number]
 
 /**
  * The pages of a site. Imprint and privacy are required, terms is optional:
  * only a site that sells something has terms. It passes terms here and sets
- * Terms on the Go side.
+ * Terms on the Go side. The agreement is optional too, a document such as a
+ * data processing agreement that GovueAgreementPage renders. It has no
+ * redirect and no Go setting, and the frontend serves it like any page of the
+ * sitemap.
  */
 export interface LegalPages<C = unknown> {
   imprint: C
   privacy: C
   terms?: C
+  agreement?: C
 }
 
 /**
@@ -56,8 +60,12 @@ export interface LegalLink {
 }
 
 /** The pages present in pages, in footer order. */
-function presentPages(pages: { terms?: unknown }): LegalPage[] {
-  return LEGAL_PAGES.filter((page) => page !== 'terms' || pages.terms !== undefined)
+function presentPages(pages: { terms?: unknown; agreement?: unknown }): LegalPage[] {
+  return LEGAL_PAGES.filter(
+    (page) =>
+      (page !== 'terms' || pages.terms !== undefined) &&
+      (page !== 'agreement' || pages.agreement !== undefined),
+  )
 }
 
 /**
@@ -78,9 +86,9 @@ export function legalPath(page: LegalPage, locale: LocaleCode): string {
 /**
  * The route table entries of the legal pages, for localizeRoutes,
  * localizedFiles and sitemapXml: `{ path: '/imprint', public: true }` and so
- * on. Terms is included only when pages has it.
+ * on. Terms and the agreement are included only when pages has them.
  */
-export function legalRouteDefs(pages: { terms?: unknown }): RouteDef[] {
+export function legalRouteDefs(pages: { terms?: unknown; agreement?: unknown }): RouteDef[] {
   return presentPages(pages).map((page) => ({ path: `/${page}`, public: true }))
 }
 

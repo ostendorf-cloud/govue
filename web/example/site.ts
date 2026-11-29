@@ -19,15 +19,20 @@ import { localizedFiles, type PrerenderFile } from '../src/localizedFiles'
 import ContactPage from './ContactPage.vue'
 import HeroPage from './HeroPage.vue'
 import HomePage from './HomePage.vue'
+import PlaceholderAgreementPage from './PlaceholderAgreementPage.vue'
 import PlaceholderLegalPage from './PlaceholderLegalPage.vue'
 
 export const ORIGIN = 'https://example.com'
 
-/** One component per legal page. Leave terms out for a site without terms. */
+/**
+ * One component per legal page. Leave terms out for a site without terms and
+ * the agreement out for a site without an agreement document.
+ */
 const pages: LegalPages<Component> = {
   imprint: { render: () => h(PlaceholderLegalPage, { page: 'imprint' }) },
   privacy: { render: () => h(PlaceholderLegalPage, { page: 'privacy' }) },
   terms: { render: () => h(PlaceholderLegalPage, { page: 'terms' }) },
+  agreement: { render: () => h(PlaceholderAgreementPage) },
 }
 
 export const routes: RouteDef[] = [

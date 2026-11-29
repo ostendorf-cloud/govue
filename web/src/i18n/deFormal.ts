@@ -99,13 +99,19 @@ const deFormal: MessageTree = {
         imprint: 'Impressum',
         privacy: 'Datenschutz',
         terms: 'AGB',
+        agreement: 'Vereinbarung',
       },
       title: {
         imprint: 'Impressum',
         privacy: 'Datenschutzerklärung',
         terms: 'Allgemeine Geschäftsbedingungen',
+        agreement: 'Vereinbarung',
       },
       back: 'Zurück zur Startseite',
+    },
+    agreement: {
+      parties: 'Parteien',
+      notes: 'Offene Hinweise',
     },
     account: {
       field: {

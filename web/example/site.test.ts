@@ -45,12 +45,14 @@ function page(path: string): string {
 describe('example site', () => {
   it('prerenders the start page and the three legal pages in both languages', () => {
     expect(built.map((f) => f.path).sort()).toEqual([
+      'de/agreement/index.html',
       'de/contact/index.html',
       'de/hero/index.html',
       'de/imprint/index.html',
       'de/index.html',
       'de/privacy/index.html',
       'de/terms/index.html',
+      'en/agreement/index.html',
       'en/contact/index.html',
       'en/hero/index.html',
       'en/imprint/index.html',
@@ -59,6 +61,32 @@ describe('example site', () => {
       'en/terms/index.html',
       'sitemap.xml',
     ])
+  })
+
+  it('prerenders the agreement page with its h1 and its h2 blocks, in both languages', () => {
+    const de = page('de/agreement/index.html')
+    expect(de).toContain('<html lang="de"')
+    expect(de).toContain('<h1 class="text-2xl font-semibold text-text">Vereinbarung</h1>')
+    expect(de).toContain('Parteien</h2>')
+    expect(de).toContain('Offene Hinweise</h2>')
+    expect(de).toContain('Dies ist ein Platzhalter und kein rechtlicher Text.')
+    expect(de).toContain(
+      '<link rel="alternate" hreflang="en" href="https://example.com/en/agreement">',
+    )
+    expect(de).toContain('<link rel="canonical" href="https://example.com/de/agreement">')
+    const en = page('en/agreement/index.html')
+    expect(en).toContain('<h1 class="text-2xl font-semibold text-text">Agreement</h1>')
+    expect(en).toContain('Parties</h2>')
+    expect(en).toContain('Open notes</h2>')
+    expect(en).toContain('This is a placeholder and no legal text.')
+    expect(en).toContain('hreflang="de"')
+    expect(en).toContain('<link rel="canonical" href="https://example.com/en/agreement">')
+  })
+
+  it('lists the agreement pages in the sitemap', () => {
+    const sitemap = page('sitemap.xml')
+    expect(sitemap).toContain('<loc>https://example.com/de/agreement</loc>')
+    expect(sitemap).toContain('<loc>https://example.com/en/agreement</loc>')
   })
 
   it('passes the build check, terms included', () => {
