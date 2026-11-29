@@ -454,10 +454,10 @@ if err := favicon.CheckPages(os.DirFS("dist"), public); err != nil {
 
 The example application carries a favicon in `example/web/public/` and passes the check.
 
-`GovueField`, `GovueInput`, `GovueSelect`, `GovueCheckbox`, `GovueSwitch`, `GovueTextarea` and
-`GovueButton` are the form input components, all styled on the same tokens. `useForm` ties a set
-of values to validation and a submit function, and hands back the state a form needs to render
-itself:
+`GovueField`, `GovueInput`, `GovueSelect`, `GovueCheckbox`, `GovueSwitch`, `GovueTextarea`,
+`GovueFileInput` and `GovueButton` are the form input components, all styled on the same tokens.
+`useForm` ties a set of values to validation and a submit function, and hands back the state a
+form needs to render itself:
 
 ```ts
 const form = useForm({
@@ -494,6 +494,48 @@ import { createClient } from '@ostendorf-cloud/govue'
 const client = createClient({ csrfToken: () => csrf.value })
 const things = await client.get<Thing[]>('/things')
 ```
+
+### Uploading a file
+
+`client.upload(path, body, options)` sends a `FormData` as multipart, or a `File` or `Blob` as
+the body, with the same CSRF header, credentials, bearer token, 401 hook and `ApiError` mapping
+as the JSON calls. It sets no `Content-Type` for a `FormData`, so the browser writes the
+boundary, and it allows 120 seconds unless `options.timeoutMs` says otherwise. `options.method`
+is `POST` (default), `PUT` or `PATCH`. `fetch` reports no progress for a request body, so there
+is no progress callback.
+
+`GovueFileInput` is the file control. It takes `accept` (the list of a native file input) and
+`maxSize` in bytes, names both as a hint, and turns a file of another type or above the size
+down before anything is sent. The refusal shows under the control, and the `reject` event
+carries the file and the reason, `type` or `size`. A file that passes lands in `v-model` as a
+`File`, a refused or removed one as `null`. The server still checks every upload.
+
+```vue
+<script setup lang="ts">
+const form = useForm({
+  initial: { picture: null as File | null },
+  validate: (values) => (values.picture ? {} : { picture: 'Please choose a picture.' }),
+  submit: (values) => {
+    const body = new FormData()
+    body.append('picture', values.picture as File)
+    return client.upload('/wishes/7/picture', body)
+  },
+})
+</script>
+
+<template>
+  <GovueField label="Picture" :error="form.errorOf('picture')">
+    <GovueFileInput v-model="form.values.picture" accept="image/png,image/jpeg" :max-size="5242880" />
+  </GovueField>
+  <GovueButton variant="primary" :loading="form.submitting.value" @click="form.handleSubmit">
+    Send
+  </GovueButton>
+</template>
+```
+
+A 413 or 415 from the server arrives as an `ApiError` with the code `request_too_large` or
+`unsupported_media_type`. Field details of the answer land on the field like with a JSON call.
+`ApiClient` has a new method, so an app that fakes the whole interface in a test adds `upload`.
 
 ## Heading levels
 
