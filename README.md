@@ -554,6 +554,11 @@ down before anything is sent. The refusal shows under the control, and the `reje
 carries the file and the reason, `type` or `size`. A file that passes lands in `v-model` as a
 `File`, a refused or removed one as `null`. The server still checks every upload.
 
+A reset clears the refusal and the choice. `form.reset()` of `useForm` does it for every
+`GovueFileInput` below the component that called `useForm`, with nothing to wire, and the native
+`reset` event of a surrounding `<form>` does it too, so `HTMLFormElement.reset()` and a reset
+button work. With two `useForm` calls in one component, the one called last reaches the inputs.
+
 ```vue
 <script setup lang="ts">
 const form = useForm({

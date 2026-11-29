@@ -2,8 +2,19 @@
 // Copyright 2026 Simon Ostendorf
 // SPDX-License-Identifier: Apache-2.0
 
-import { computed, inject, nextTick, ref, useAttrs, useId, watch } from 'vue'
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useAttrs,
+  useId,
+  watch,
+} from 'vue'
 
+import { formResetKey } from '../composables/formReset'
 import { languageKey, useGovueText } from '../i18n/plugin'
 import { fieldKey } from './field'
 import { acceptLabels, formatBytes, matchesAccept, type FileRejection } from './fileInput'
@@ -36,6 +47,7 @@ const emit = defineEmits<{
 const model = defineModel<File | null>({ default: null })
 
 const field = inject(fieldKey, undefined)
+const formResets = inject(formResetKey, undefined)
 const language = inject(languageKey, null)
 const { t } = useGovueText()
 
@@ -146,6 +158,34 @@ watch(
     }
   },
 )
+
+// A reset of `useForm` leaves a null model and a field without an error as they
+// were, so the form's own count of resets is the signal. It also covers a
+// refusal that shows while the field still carries another error.
+watch(
+  () => formResets?.value,
+  () => {
+    rejection.value = undefined
+  },
+)
+
+// A native reset of the surrounding form, `form.reset()` or a reset button,
+// empties the input itself. The model and the refusal follow.
+let form: HTMLFormElement | null = null
+
+function onFormReset() {
+  rejection.value = undefined
+  model.value = null
+}
+
+onMounted(() => {
+  form = input.value?.form ?? null
+  form?.addEventListener('reset', onFormReset)
+})
+
+onBeforeUnmount(() => {
+  form?.removeEventListener('reset', onFormReset)
+})
 
 const classes = computed(() => [
   'w-full min-h-11 rounded-md border bg-surface p-1.5 text-base text-text transition-colors',
