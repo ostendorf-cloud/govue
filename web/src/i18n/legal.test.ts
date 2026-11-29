@@ -7,6 +7,7 @@ import { catalogues, localeCodes, type LocaleCode } from './catalogues'
 import {
   LEGAL_PAGES,
   legalLinks,
+  legalOrigin,
   legalPath,
   legalRouteDefs,
   legalRoutes,
@@ -129,6 +130,74 @@ describe('legalLinks', () => {
 
   it('links only the pages asked for', () => {
     expect(legalLinks('en', ['imprint'], (k) => k).map((l) => l.href)).toEqual(['/en/imprint'])
+  })
+
+  it('makes the links absolute with an origin', () => {
+    const links = legalLinks(
+      'de',
+      ['imprint', 'privacy', 'terms'],
+      (k) => k,
+      'https://example.com/',
+    )
+    expect(links.map((l) => l.href)).toEqual([
+      'https://example.com/de/imprint',
+      'https://example.com/de/privacy',
+      'https://example.com/de/terms',
+    ])
+  })
+
+  it('keeps the paths for an empty origin', () => {
+    expect(legalLinks('en', ['privacy'], (k) => k, '').map((l) => l.href)).toEqual(['/en/privacy'])
+  })
+
+  it('refuses an invalid origin', () => {
+    expect(() => legalLinks('en', ['imprint'], (k) => k, 'example.com')).toThrow(/origin/)
+  })
+})
+
+describe('legalOrigin', () => {
+  it.each([
+    ['https://example.com', 'https://example.com'],
+    ['https://example.com/', 'https://example.com'],
+    ['http://localhost:5173', 'http://localhost:5173'],
+    ['https://xn--bcher-kva.de', 'https://xn--bcher-kva.de'],
+    ['http://[::1]:8080/', 'http://[::1]:8080'],
+    ['', ''],
+  ])('accepts %j', (raw, want) => {
+    expect(legalOrigin(raw)).toBe(want)
+  })
+
+  it.each([
+    'example.com',
+    '//example.com',
+    '/imprint',
+    'ftp://example.com',
+    'javascript:alert(1)',
+    'https://',
+    'https://user@example.com',
+    'https://user:secret-4711@example.com',
+    'https://example.com?q=secret-4711',
+    'https://example.com#secret-4711',
+    'https://example.com/path',
+    'https://example.com/path/',
+    'https://example.com//',
+    'https://example.com:',
+    'https://exämple.com',
+    'https://example.com\\evil.example',
+    'https://exa mple.com',
+    ' https://example.com',
+    'https://example.com\n',
+    'https://example.com%2eevil.example',
+  ])('refuses %j without quoting it', (raw) => {
+    let message = ''
+    try {
+      legalOrigin(raw)
+    } catch (e) {
+      message = (e as Error).message
+    }
+    expect(message).not.toBe('')
+    expect(message).not.toContain('example')
+    expect(message).not.toContain('secret-4711')
   })
 })
 

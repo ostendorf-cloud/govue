@@ -110,17 +110,56 @@ export function legalRoutes<C>(pages: LegalPages<C>): LegalRouteRecord<C>[] {
 }
 
 /**
+ * The origin of a landing site, such as `https://example.com`, with no
+ * trailing slash. The rules are those of `LegalConfig.Origin` in the Go
+ * package language: http or https, an ASCII host, no credentials, query,
+ * fragment or path. An empty string stays empty. Anything else throws an error
+ * that does not quote the value.
+ */
+export function legalOrigin(raw: string): string {
+  if (raw === '') return ''
+  const refuse = (): never => {
+    throw new Error('govue legal: the origin must be http or https, with a host and no path')
+  }
+  // Printable ASCII only, and no backslash, escape or credentials marker, so
+  // the URL parser cannot read the value differently than the Go side.
+  if (/[^\x21-\x7e]|[\\%@?#]|:\/?$/.test(raw)) return refuse()
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return refuse()
+  }
+  if (
+    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    url.host === '' ||
+    url.username !== '' ||
+    url.password !== '' ||
+    url.search !== '' ||
+    url.hash !== '' ||
+    (url.pathname !== '/' && url.pathname !== '')
+  ) {
+    return refuse()
+  }
+  return `${url.protocol}//${url.host}`
+}
+
+/**
  * The footer links of the given pages in one language. t reads the label,
- * `govue.legal.link.<page>`, from the language layer.
+ * `govue.legal.link.<page>`, from the language layer. With origin the links are
+ * absolute, for a site whose legal pages live on a landing site, see
+ * `legalOrigin`.
  */
 export function legalLinks(
   locale: LocaleCode,
   pages: readonly LegalPage[],
   t: (key: string) => string,
+  origin = '',
 ): LegalLink[] {
+  const prefix = legalOrigin(origin)
   return LEGAL_PAGES.filter((page) => pages.includes(page)).map((page) => ({
     page,
-    href: legalPath(page, locale),
+    href: prefix + legalPath(page, locale),
     label: t(`govue.legal.link.${page}`),
   }))
 }
