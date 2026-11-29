@@ -228,10 +228,11 @@ func validPort(port string) bool {
 
 // validHostname applies the host rules that the URL parser of a browser
 // applies, so the Go side and legalOrigin in web/src/i18n/legal.ts accept the
-// same values. A bracketed host must be an IPv6 address. Any other host whose
-// last label is a number, such as 256.1.1.1 or 0x7f.1, must be a dotted quad
-// with decimal parts from 0 to 255 and no leading zero, a form that every
-// parser reads the same way.
+// same values. A bracketed host must be an IPv6 address. Any other host holds
+// none of the characters < > ^ | [ ], and when its last label is a number,
+// such as 256.1.1.1 or 0x7f.1, it must be a dotted quad with decimal parts
+// from 0 to 255 and no leading zero, a form that every parser reads the same
+// way.
 func validHostname(name string, bracketed bool) bool {
 	if bracketed {
 		addr, err := netip.ParseAddr(name)
@@ -243,7 +244,7 @@ func validHostname(name string, bracketed bool) bool {
 		addr, err := netip.ParseAddr(name)
 		return err == nil && addr.Is4()
 	}
-	return !strings.ContainsAny(name, "<>^|")
+	return !strings.ContainsAny(name, "<>^|[]")
 }
 
 // isNumberLabel reports whether label is all decimal digits or a 0x prefix

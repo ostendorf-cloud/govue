@@ -114,20 +114,23 @@ const QUAD = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1
 /**
  * The origin of a landing site, such as `https://example.com`, with no
  * trailing slash. The rules are those of `LegalConfig.Origin` in the Go
- * package language: http or https, an ASCII host, no credentials, query,
- * fragment or path, and a port from 1 to 65535. The result is in lower case.
- * Its test table lists the same rows as the Go one. An empty string stays
- * empty. Anything else throws an error
- * that does not quote the value.
+ * package language: http or https, an ASCII host without the characters
+ * `<>^|{}[]` and the backtick outside an IPv6 address in brackets, no
+ * credentials, query, fragment or path, and a port from 1 to 65535. The result
+ * is in lower case. This function and `legalOrigin` in the Go package accept and
+ * refuse the same inputs, and both test tables list the same rows. An empty
+ * string stays empty. Anything else throws an error that does not quote the
+ * value.
  */
 export function legalOrigin(raw: string): string {
   if (raw === '') return ''
   const refuse = (): never => {
     throw new Error('govue legal: the origin must be http or https, with a host and no path')
   }
-  // Printable ASCII only, and no backslash, escape or credentials marker, so
-  // the URL parser cannot read the value differently than the Go side.
-  if (/[^\x21-\x7e]|[\\%@?#]|:\/?$/.test(raw)) return refuse()
+  // Printable ASCII only, and no backslash, escape, credentials marker or
+  // character that the Go parser refuses in a host, so the URL parser cannot
+  // read the value differently than the Go side.
+  if (/[^\x21-\x7e]|[\\%@?#{}`]|:\/?$/.test(raw)) return refuse()
   // The raw shape is scheme://authority with one optional trailing slash. The
   // URL parser would also read `https:example.com` or a dot segment path as an
   // origin, which the Go side refuses.
