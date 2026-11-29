@@ -580,7 +580,7 @@ func TestLegalConfig_Origin(t *testing.T) {
 		"example.com", "//example.com", "/imprint", "ftp://example.com", "javascript:alert(1)", "https:example.com",
 		"https://", "https:///x", "http://:80",
 		"https://user@example.com", "https://user:secret-4711@example.com", "https://:secret-4711@example.com",
-		"https://example.com?x=1", "https://example.com/?", "https://example.com#frag-4711","https://example.com/#",
+		"https://example.com?x=1", "https://example.com/?", "https://example.com#frag-4711", "https://example.com/#",
 		"https://example.com/path", "https://example.com/path/", "https://example.com//", "https://example.com/%2f",
 		"https://example.com:", "https://example.com:port", "https://example.com:99999x",
 		"https://exämple.com", "https://example.com\\evil.example", "https://exa mple.com", "https://example.com%2eevil.example",
