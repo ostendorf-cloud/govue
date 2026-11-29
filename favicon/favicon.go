@@ -89,6 +89,16 @@ type Icons struct {
 	// darkColor is the theme colour of the dark mode, empty for one colour
 	// in both modes.
 	darkColor string
+	// routes holds the theme colour pair of the pages that have their own,
+	// keyed by the path LinksFor gets. Nil for none.
+	routes map[string]ThemeColors
+}
+
+// ThemeColors is the theme colour pair of one page: Light for the light mode
+// and Dark for the dark mode, each a #rgb or #rrggbb value.
+type ThemeColors struct {
+	Light string
+	Dark  string
 }
 
 // Media queries of the two theme-color tags, the ones the theme boot script
@@ -109,6 +119,37 @@ func (i Icons) WithDarkThemeColor(color string) (Icons, error) {
 		return Icons{}, fmt.Errorf("favicon: dark theme colour: %w (the value is not shown)", ErrThemeColor)
 	}
 	i.darkColor = color
+	return i, nil
+}
+
+// WithRouteThemeColors returns the icons with a theme colour pair of its own
+// for each page in routes, keyed by the path LinksFor gets. LinksFor writes
+// one theme-color tag per mode for such a page, with the pair of its entry,
+// and the site pair for every other path. Both colours of an entry are
+// required, #rgb or #rrggbb values like the one Load took. A colour of
+// another form returns ErrThemeColor, with the number of entries and never a
+// value. The favicon files and the touch icon are the same for every page,
+// only the theme-color tags differ. The map is copied, so a later change to
+// routes does not reach the icons. An empty routes leaves the icons as they
+// are.
+func (i Icons) WithRouteThemeColors(routes map[string]ThemeColors) (Icons, error) {
+	bad := 0
+	for _, pair := range routes {
+		if !colorPattern.MatchString(pair.Light) || !colorPattern.MatchString(pair.Dark) {
+			bad++
+		}
+	}
+	if bad > 0 {
+		return Icons{}, fmt.Errorf("favicon: route theme colours: %d of %d entries: %w (the values are not shown)",
+			bad, len(routes), ErrThemeColor)
+	}
+	if len(routes) == 0 {
+		return i, nil
+	}
+	i.routes = make(map[string]ThemeColors, len(routes))
+	for route, pair := range routes {
+		i.routes[route] = pair
+	}
 	return i, nil
 }
 
@@ -177,15 +218,33 @@ func checkFile(fsys fs.FS, dir, name string) error {
 // root absolute, so a page in any language and at any depth resolves them the
 // same way.
 func (i Icons) Links() string {
+	return i.linksWith(i.themeColor, i.darkColor)
+}
+
+// LinksFor is Links for the page at path. A path with an entry of
+// WithRouteThemeColors gets one theme-color tag per mode with the pair of
+// that entry, whatever the site pair is. Every other path, and the empty one,
+// gets exactly what Links returns. The path is matched as given, so the caller
+// passes the same form it put into the map.
+func (i Icons) LinksFor(path string) string {
+	if pair, ok := i.routes[path]; ok {
+		return i.linksWith(pair.Light, pair.Dark)
+	}
+	return i.Links()
+}
+
+// linksWith writes the head markup with the given theme colours, one tag
+// without a media query when dark is empty.
+func (i Icons) linksWith(light, dark string) string {
 	links := `<link rel="icon" href="/` + SVGFile + `" type="image/svg+xml">` +
 		`<link rel="icon" href="/` + PNGFile + `" type="image/png" sizes="32x32">` +
 		`<link rel="apple-touch-icon" href="/` + TouchFile + `">`
-	if i.darkColor == "" {
-		return links + `<meta name="theme-color" content="` + html.EscapeString(i.themeColor) + `">`
+	if dark == "" {
+		return links + `<meta name="theme-color" content="` + html.EscapeString(light) + `">`
 	}
 	return links +
-		`<meta name="theme-color" content="` + html.EscapeString(i.themeColor) + `" media="` + MediaLight + `">` +
-		`<meta name="theme-color" content="` + html.EscapeString(i.darkColor) + `" media="` + MediaDark + `">`
+		`<meta name="theme-color" content="` + html.EscapeString(light) + `" media="` + MediaLight + `">` +
+		`<meta name="theme-color" content="` + html.EscapeString(dark) + `" media="` + MediaDark + `">`
 }
 
 // publicPath turns a root absolute href into a path inside the public

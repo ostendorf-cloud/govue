@@ -695,6 +695,12 @@ func TestAppRefusesTheOptionsOfAPrerenderedSite(t *testing.T) {
 		},
 		{"analytics", func(c *frontend.Config) { c.Analytics = views }, "Config.Analytics is refused in app mode"},
 		{
+			"theme colour routes", func(c *frontend.Config) {
+				c.ThemeColorRoutes = map[string]favicon.ThemeColors{"/a": {Light: "#000000", Dark: "#ffffff"}}
+			},
+			"Config.ThemeColorRoutes is refused in app mode",
+		},
+		{
 			"dark colour alone", func(c *frontend.Config) { c.ThemeColorDark = "#000000" },
 			"Config.ThemeColorDark needs Config.ThemeColor",
 		},

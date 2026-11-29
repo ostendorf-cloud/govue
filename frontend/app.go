@@ -47,8 +47,8 @@ import (
 // app's router serves the pages they lead to. The path rules of the
 // prerendered site hold, a failing path answers a plain 404. There is no slash
 // redirect: /documents/42/ is the app's path to route. Config.Language,
-// Config.Redirects and Config.Analytics belong to the prerendered site and
-// are refused, Legal is the app's own language setting.
+// Config.Redirects, Config.Analytics and Config.ThemeColorRoutes belong to the
+// prerendered site and are refused, Legal is the app's own language setting.
 type AppConfig struct {
 	// Legal, when set, serves the legal redirects of language.HandleLegal in
 	// app mode: /imprint and /privacy to the page in the visitor's language,
@@ -135,6 +135,10 @@ func newApp(cfg Config) (*Server, error) {
 	}
 	if cfg.ThemeColor == "" && cfg.ThemeColorDark != "" {
 		fail(errors.New("frontend: Config.ThemeColorDark needs Config.ThemeColor"))
+	}
+	if len(cfg.ThemeColorRoutes) > 0 {
+		fail(errors.New("frontend: Config.ThemeColorRoutes is refused in app mode, one index.html answers every " +
+			"route, so a route has no document of its own to carry a pair"))
 	}
 	if len(cfg.ThemeBoot) > 0 && !appCfg.ThemeBoot {
 		fail(errors.New("frontend: Config.ThemeBoot needs Config.App.ThemeBoot in app mode"))

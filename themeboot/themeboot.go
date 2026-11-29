@@ -77,6 +77,7 @@ type config struct {
 	storageKey  string
 	defaultMode Mode
 	icons       *favicon.Icons
+	path        string
 }
 
 // Option changes how the script is built.
@@ -116,11 +117,22 @@ func WithDefaultMode(mode Mode) Option {
 // colour meta tag into the head, right ahead of the boot script, so every
 // page they serve carries them, in every language, and the script sees the
 // theme-color tags it pins to a stored mode. icons comes from favicon.Load,
-// which has already failed for a missing file. Tag and Script are not
-// affected, they only ever carry the script. The page must not carry the
-// links itself.
+// which has already failed for a missing file. A page with its own pair in
+// icons gets it through WithPath. Tag and Script are not affected, they only
+// ever carry the script. The page must not carry the links itself.
 func WithFavicon(icons favicon.Icons) Option {
 	return func(c *config) { c.icons = &icons }
+}
+
+// WithPath names the path of the page Inject, InjectStatic and Shell write,
+// the same string the icons got in favicon.Icons.WithRouteThemeColors. With
+// WithFavicon the page then carries the theme-color pair of that route, or
+// the site pair when the route has none. Without WithPath, or with an empty
+// path, every page carries the site pair. The path changes neither the boot
+// script nor Script, Tag and Hash, so one hash still covers every page. Shell
+// serves one page, so it takes the path of that page when it is built.
+func WithPath(path string) Option {
+	return func(c *config) { c.path = path }
 }
 
 func build(opts []Option) config {
@@ -194,7 +206,7 @@ func InjectStatic(page []byte, opts ...Option) []byte {
 // stored mode. Both still come before every stylesheet of the page.
 func insert(page []byte, at int, tag string, opts []Option) []byte {
 	if c := build(opts); c.icons != nil {
-		tag = c.icons.Links() + tag
+		tag = c.icons.LinksFor(c.path) + tag
 	}
 	return []byte(string(page[:at]) + tag + string(page[at:]))
 }
