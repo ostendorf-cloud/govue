@@ -2358,6 +2358,9 @@ try {
   current site and `example/` already use. A test pins the message.
 - The redirects need no session and no CSRF check, so a site mounts them outside the route chain,
   as `example/` does. The outer chain still applies.
+- Both frontend modes serve the table. A prerendered site mounts it from its sitemap, and an app
+  sets `AppConfig.Legal`, see "Frontend server". `LegalConfig.Paths` lists the exact paths a
+  configuration registers, so a server can keep another route off them.
 - The Vue package gives `legalRouteDefs(pages)` for the route table, `legalRoutes(pages)` with
   one record per page and language shaped like a vue-router record, `legalPath` and
   `legalLinks`. govue does not depend on vue-router. `GovueLegalPage` is the shell: skip link,
@@ -2805,6 +2808,7 @@ try {
     | `/robots.txt` | `AppConfig.Robots`, by default `Disallow: /` | `public, max-age=3600` | yes |
     | `/api`, `/api/...` and each reserved prefix | `api.NotFoundHandler`, JSON 404, every method | `no-store` | no |
     | a path that fails the path rules | plain 404 | `no-cache` | no |
+    | a legal alias, only with `AppConfig.Legal` | 302 to the page, see "Legal pages" | `no-store` | no |
     | any other path, `GET` or `HEAD` | `index.html`, 200 | `no-cache`, `no-store` with `NoStore` | yes |
     | any other path, another method | 405, `Allow: GET, HEAD` | none | no |
 
@@ -2864,8 +2868,23 @@ try {
     pattern would count every path of the app as the one pattern of the fallback, `GET /`, so a
     view would say nothing. `ThemeColorDark` without `ThemeColor` and `Config.ThemeBoot` without
     `AppConfig.ThemeBoot` are refused too, so no option is silently dropped.
+  - `AppConfig.Legal`, a `language.LegalConfig`, serves the legal aliases of "Legal pages" in app
+    mode: the table of `language.HandleLegal`, with the same 302, `no-store`, `Vary` and 405 as
+    on a prerendered site. The app's own router serves the pages they lead to, `/de/imprint` and
+    the rest of `legalRoutes(pages)`, as every other path of the app. Nil serves no redirect, and
+    every legal path is a route of the app. `Terms` is opt in as there, so `/agb` answers
+    `index.html` until the site sets it. The language is chosen like on a prerendered site, and
+    the embedded `Config` is the app's own language setting, since `Config.Language` stays
+    refused.
+  - The redirects sit on a mux of their own, like the reserved prefixes, because `HandleLegal`
+    registers each path without a method and a `GET /` fallback on the same mux would make
+    `ServeMux` panic. They sit behind the path check and the security headers and take the rate
+    limit, so an unclean path such as `//imprint` or `/x/../imprint` is a plain 404 with every
+    header and never a cleaning 307 of the mux. `New` refuses a legal path under a reserved
+    prefix, such as `/agb/` with `Terms`, since the JSON 404 would hide the redirect.
   - The access log and the metrics carry `GET /` for every path of the app, never the path, so
-    an id in `/documents/42` reaches neither.
+    an id in `/documents/42` reaches neither. A legal redirect carries its own pattern, such as
+    `GET /impressum`.
   - A test pins each rule, and turning each one off in a copy fails it. The prerendered site,
     `App` nil, keeps its answers, and a test pins them on the paths app mode answers otherwise.
 - What it does not do: the API server of a site, per request rendering, and in app mode server

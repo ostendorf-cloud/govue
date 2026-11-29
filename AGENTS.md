@@ -114,7 +114,9 @@ repeated here.
   `Config.App` is app mode for a single page app: `index.html` with `no-cache` and an ETag for
   every `GET` and `HEAD` that is no file, `/api/` and `AppConfig.ReservedPrefixes` answer the
   JSON 404 of `api.NotFoundHandler`, an unknown asset and a failed path rule a plain 404, and
-  no sitemap, 404 page or legal page. The favicon set and the boot script are optional there,
+  no sitemap, 404 page or legal page. `AppConfig.Legal` serves the legal aliases of
+  `language.HandleLegal` as redirects on a mux of their own, behind the path check and the rate
+  limit. The favicon set and the boot script are optional there,
   and `Language`, `Redirects` and `Analytics` are refused. `internal/htmlhead` holds the head
   tag scan that `themeboot` and app mode share.
   "Frontend server" in the concept doc is the spec.
