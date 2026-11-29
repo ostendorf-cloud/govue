@@ -68,7 +68,12 @@ func Example() {
 	}
 
 	handler := guard.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, _ := mcpauth.FromContext(r.Context())
+		token, ok := mcpauth.FromContext(r.Context())
+		if !ok {
+			// Not behind the middleware: refuse instead of acting for nobody.
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		if !guard.Allows(token, "write") {
 			http.Error(w, "this token may not write", http.StatusForbidden)
 			return
