@@ -156,7 +156,10 @@ export function legalOrigin(raw: string): string {
   // A host whose last label is a number, such as 256.1.1.1 or 0x7f.1, must be
   // a dotted quad with decimal parts from 0 to 255 and no leading zero. The
   // URL parser would read 0x7f.1 as 127.0.0.1, the Go side refuses it.
-  const host = raw.replace(/^https?:\/\//i, '').replace(/\/$/, '').replace(/:\d+$/, '')
+  const host = raw
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/$/, '')
+    .replace(/:\d+$/, '')
   if (!host.startsWith('[')) {
     const label = host.replace(/\.$/, '').split('.').pop() as string
     if (/^(\d+|0x[0-9a-f]*)$/i.test(label) && !QUAD.test(host)) return refuse()
