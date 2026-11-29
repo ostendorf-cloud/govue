@@ -3,7 +3,7 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, nextTick, ref } from 'vue'
+import { defineComponent, h, nextTick, reactive, ref } from 'vue'
 
 import { createClient } from '../api/client'
 import { useForm } from '../composables/useForm'
@@ -272,6 +272,58 @@ describe('GovueFileInput', () => {
     expect(screen.getByText('This file type is not accepted.')).toBeInTheDocument()
   })
 
+  /** formWithInput renders the control inside a native form, as a plain page would. */
+  function formWithInput(model: { file: File | null }) {
+    return render(
+      defineComponent({
+        setup: () => () =>
+          h('form', { 'data-testid': 'native-form' }, [
+            h(GovueFileInput, {
+              accept: 'image/png',
+              modelValue: model.file,
+              'onUpdate:modelValue': (file: File | null) => (model.file = file),
+              'aria-label': 'Picture',
+            }),
+          ]),
+      }),
+    )
+  }
+
+  it('lets go of the refusal when the native form resets', async () => {
+    formWithInput({ file: null })
+    await choose(picker(), [new File(['x'], 'notes.pdf', { type: 'application/pdf' })])
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    expect(() => screen.getByTestId<HTMLFormElement>('native-form').reset()).not.toThrow()
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+
+  it('clears the model when the native form resets', async () => {
+    const model = reactive<{ file: File | null }>({ file: null })
+    formWithInput(model)
+    await choose(picker(), [pngFile()])
+    expect(model.file).not.toBeNull()
+
+    screen.getByTestId<HTMLFormElement>('native-form').reset()
+
+    await waitFor(() => expect(model.file).toBeNull())
+  })
+
+  it('stops listening to the native form once it is unmounted', () => {
+    const added = vi.spyOn(HTMLFormElement.prototype, 'addEventListener')
+    const removed = vi.spyOn(HTMLFormElement.prototype, 'removeEventListener')
+    const view = formWithInput({ file: null })
+    const handler = added.mock.calls.find(([type]) => type === 'reset')?.[1]
+    expect(handler).toBeTypeOf('function')
+
+    view.unmount()
+
+    expect(removed).toHaveBeenCalledWith('reset', handler)
+    added.mockRestore()
+    removed.mockRestore()
+  })
+
   it('adds the ids of the caller to its own in aria-describedby', () => {
     render(
       defineComponent({
@@ -407,6 +459,43 @@ describe('GovueFileInput with useForm and the client', () => {
 
     expect(await screen.findByText('Please choose a picture.')).toBeInTheDocument()
     expect(fetchStub).not.toHaveBeenCalled()
+  })
+
+  it('lets go of the refusal when the form resets with a null model', async () => {
+    let reset: (() => void) | undefined
+    render(
+      defineComponent({
+        setup() {
+          const form = useForm<{ picture: File | null }>({
+            initial: { picture: null },
+            submit: () => undefined,
+          })
+          reset = form.reset
+          return () =>
+            h(
+              GovueField,
+              { label: 'Picture', error: form.errorOf('picture') },
+              {
+                default: () =>
+                  h(GovueFileInput, {
+                    accept: 'image/png',
+                    modelValue: form.values.picture,
+                    'onUpdate:modelValue': (file: File | null) => (form.values.picture = file),
+                  }),
+              },
+            )
+        },
+      }),
+    )
+    await choose(screen.getByLabelText('Picture'), [
+      new File(['x'], 'notes.pdf', { type: 'application/pdf' }),
+    ])
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    expect(() => reset?.()).not.toThrow()
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(screen.getByLabelText('Picture')).not.toHaveAttribute('aria-invalid')
   })
 
   it('shows a refusal of the server under the field', async () => {

@@ -1,7 +1,17 @@
 // Copyright 2026 Simon Ostendorf
 // SPDX-License-Identifier: Apache-2.0
 
-import { computed, reactive, ref, type ComputedRef, type Ref } from 'vue'
+import {
+  computed,
+  getCurrentInstance,
+  provide,
+  reactive,
+  ref,
+  type ComputedRef,
+  type Ref,
+} from 'vue'
+
+import { formResetKey } from './formReset'
 
 /**
  * What a submit callback may reject with, once some future HTTP client has
@@ -69,6 +79,11 @@ export interface FormState<T extends object> {
  *
  * Validation runs on blur and on submit, never on every keystroke, and a
  * failure keeps everything the user typed.
+ *
+ * Called in a component's setup, it also tells the controls below that
+ * component when `reset` runs, so a `GovueFileInput` drops a stale refusal
+ * even though its model is `null` before and after. With two forms in one
+ * component the one called last tells them.
  */
 export function useForm<T extends object>(options: FormOptions<T>): FormState<T> {
   const values = reactive(structuredClone(options.initial)) as T
@@ -80,6 +95,11 @@ export function useForm<T extends object>(options: FormOptions<T>): FormState<T>
   const submitting = ref(false)
   const problem = ref('')
   const requestId = ref('')
+  const resets = ref(0)
+  // Outside a component there is nothing below to tell, and provide would warn.
+  if (getCurrentInstance()) {
+    provide(formResetKey, resets)
+  }
 
   function runValidation(): FieldErrors<T> {
     return options.validate?.(values) ?? {}
@@ -163,6 +183,7 @@ export function useForm<T extends object>(options: FormOptions<T>): FormState<T>
       touched.value = {}
       problem.value = ''
       requestId.value = ''
+      resets.value += 1
     },
     errorOf: (field) => (touched.value[field] ? errors.value[field] : undefined),
   }
