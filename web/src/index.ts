@@ -110,6 +110,12 @@ export type { LegalLink, LegalPage, LegalPages, LegalRouteRecord } from './i18n/
 export { LANGUAGE_STORAGE_KEY } from './i18n/languageStorage'
 export type { LanguageStorageOption } from './i18n/languageStorage'
 
+export { default as GovueAgreementPage } from './components/GovueAgreementPage.vue'
+export type {
+  AgreementNote,
+  AgreementParty,
+  AgreementSection,
+} from './components/GovueAgreementPage.vue'
 export { default as GovueBadge } from './components/GovueBadge.vue'
 export type { BadgeKind } from './components/GovueBadge.vue'
 export { default as GovueButton } from './components/GovueButton.vue'
