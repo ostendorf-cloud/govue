@@ -22,15 +22,18 @@ before any code is written.
   account deletion.
 - Each control is visible only when the site enables it, and the server decides.
 - The Go side is a set of routes over interfaces the site implements. govue owns no schema.
-- Every change carries CSRF protection, except the confirmation of a new mail address, which
-  has no session to bind a token to.
+- Every change carries CSRF protection, except the confirmation of a new mail address and the
+  revocation of a deletion, which have no session to bind a token to.
 - A wrong current password has one answer, whatever the account.
 - The password check and the mail change request are rate limited per account.
 - A mail change takes effect only after the new address confirmed it, and the token in the mail
   is the whole proof, with no session.
 - A confirmed mail change sends a notice mail to the old address.
-- A deletion needs the current password, ends every session of the account and sends a notice
-  mail.
+- A deletion needs the current password and ends every session of the account.
+- A deletion is queued, with a notice mail, and runs after a grace period of 7 days by default.
+  The person can revoke it through the mail until then.
+- The site can refuse a deletion through `AllowDelete` and removes its own data through
+  `DeleteData`.
 - Tests pin the visible and the hidden state of every control, in light and dark mode, in
   German and English.
 - The module README documents the block and carries an example.
@@ -38,8 +41,7 @@ before any code is written.
 
 ## Non goals
 
-- Deleting the site's own data. Which data goes with an account is the site's decision, see
-  the open questions.
+- Deleting the site's own data. The site removes it in `DeleteData`, and govue never reaches it.
 - Unlinking an OIDC identity.
 - Registration and login pages. `GovueSignupForm` and `GovueLoginForm` stay as they are.
 - Passkey management and TOTP re-enrolment. The view leaves a slot for them.
@@ -80,26 +82,29 @@ before any code is written.
 | `POST email` | Starts a mail change, always 202 |
 | `POST email/confirm` | Takes the token from the mail link, changes the login, needs no session |
 | `POST oidc/link` | Answers `{"redirect": provider url}` for a signed in account |
-| `POST delete` | Deletes the signed in account after the current password |
+| `POST delete` | Queues the deletion of the signed in account after the current password |
+| `POST delete/revoke` | Takes the token from the deletion notice, cancels it, needs no session |
 
 - The finish of a link is the site's OIDC callback, an `oidc.Handlers` value whose
   `StartSession` links the identity instead of starting a session. wishlist does this today.
   The callback tells a link from a sign in by an additive field of `oidc.Login`, see below.
 - The site implements:
   - `account.Store` as now, for the user store.
-  - `page.Store`, three methods: `LoginTaken(ctx, login)`,
+  - `page.Store`, six methods: `LoginTaken(ctx, login)`,
     `SetLogin(ctx, id, oldLogin, newLogin)`, a compare and set like `SetPasswordHash`, and
-    `DeleteAccount(ctx, id)`.
+    the four deletion methods in "Account deletion".
   - `page.PendingStore`, three methods: `Put`, `Take` and `Drop(ctx, accountID)`, with a
     `MemoryStore` shipped. No SQL store, as with `optin`: the package doc has the schema.
   - `mail.Sender` and four text functions: the confirmation mail, the mail to a taken address,
-    the change notice to the old address and the deletion notice.
+    the change notice to the old address and the deletion notice with the revoke link.
+  - For deletion: `DeleteData(ctx, accountID) error`, the site's removal of its own data.
   - `CurrentIdentity`, the callback `account.HandlerConfig` already takes.
   - For OIDC: a `*oidc.Provider`, an `oidc.LoginStore` (`*session.Codec` fits) and
     `OIDCLinks` with `Linked(ctx, id)` and `Link(ctx, id, subject)`.
 - Normalising a login stays the site's: `Config.Normalize` runs before every lookup and write.
 - A control is enabled by its interface being set. No `PendingStore` or `Sender` means no mail
-  change, no `OIDCLinks` means no link control, no deletion notice text means no deletion.
+  change, no `OIDCLinks` means no link control, no deletion notice text or no `DeleteData`
+  means no deletion.
   `info` reports what is mounted.
 - New in `account`: `Service.VerifyPassword(ctx, id, password)`. One Argon2id derivation, the
   same work for an unknown account, and `ErrInvalidCredentials` for every refusal.
@@ -177,39 +182,80 @@ before any code is written.
 
 ### Account deletion
 
+- The owner decided that a deletion has a grace period with revocation. `POST delete` queues the
+  deletion and sends the deletion notice mail. The account is removed after the period, unless
+  the person revokes. The rest of this block is a proposal, and the open questions name what
+  the owner confirms at acceptance.
 - `POST delete` takes `current_password`. It is an authenticated action: it needs a session and
-  the current password, and nothing else. It needs no TOTP code in this round.
+  the current password, and no TOTP code in this round.
+- The grace period is `Config.DeleteGrace`. Zero means `DefaultDeleteGrace`, proposed as 7 days,
+  and a negative value is refused. The queued deletion holds its due time.
+- The hooks of the site mirror `AllowSignup`:
+  - `HandlerConfig.AllowDelete(r *http.Request, accountID string) error` sits next to
+    `AllowSignup`. It runs before the deletion is queued and can refuse it. A returned
+    `*api.Error` is answered as it is, any other error as 403 without its text, nil allows.
+  - `DeleteData(ctx, accountID) error` is the site's removal of its own data, called when the
+    grace period ends. It is a reading of the owner's answer, confirmed at acceptance.
 - The order: method, origin, strict body, session, account limit (`Peek`), password check,
-  delete, end sessions, answer. The notice mail is sent after the answer.
-- Interfaces on `page.Store`: `DeleteAccount(ctx, id)` deletes or anonymises the account.
-  Which of the two is the site's choice, and it covers the rows the site keeps with the
-  account, such as the OIDC links. A missing account is no error.
-- The site passes a deletion notice text function and a `mail.Sender`. The address is the login
-  the account had, read from the session identity before the delete.
-- Every session of the account ends through the `EndSessions` callback of the password change,
-  after the store commit, the caller's too. The view emits `deleted` after a 200.
-- Pending mail change tokens of the account go through `PendingStore.Drop`.
+  `AllowDelete`, queue, drop the pending mail change tokens, put the revoke token, end sessions,
+  answer. The hook follows the password check, so a refusal tells nothing to a stranger.
+- The answer is a 200 with the due time. The notice mail is sent after the answer.
+- Interfaces on `page.Store`, each with its reason:
+  - `QueueDeletion(ctx, id, due) (queued bool, err error)`: marks the account. A repeat keeps
+    the first due time and reports `queued` false, so the notice is sent once.
+  - `ClearDeletion(ctx, id)`: the revocation. The store holds the state, so govue needs a way
+    to undo it.
+  - `DueDeletions(ctx, now, limit)`: the ids whose due time passed, for the job. Nothing else
+    in the interface can find them.
+  - `DeleteAccount(ctx, id)`: deletes or anonymises the account, the site's choice, with the
+    rows it keeps with it, such as the OIDC links. It acts only on an account still queued and
+    due, so a revoke that wins stops the job.
+- The state during the period: every session ends at the request, through the `EndSessions`
+  callback of the password change, after the store commit, the caller's too. Login stays
+  refused: the site's `FindByLogin` answers `ErrNotFound` or an empty `PasswordHash` for a
+  queued account, which `account.Store` already allows, so `account` changes nothing. A
+  pending mail change of the account answers `token_invalid`.
+- Revocation: `POST delete/revoke` takes the token from the deletion notice and nothing else.
+  It needs no session, calls `ClearDeletion`, answers an empty 200 and starts no session. Every
+  unknown, expired, used or foreign token answers `token_invalid`.
+- The revoke token is 32 random bytes in the link query. Only SHA-256 over a domain separator of
+  its own and the token is stored, with the account id, so it cannot confirm a mail change. It
+  is single use and expires at the due time. A new request replaces it.
+- The job: `page.Purge(ctx, now)` and `page.RunPurge`, as `optin` has. The site starts
+  `RunPurge` at startup. A run takes `DueDeletions`, then per account calls `DeleteData` and
+  then `DeleteAccount`. The data goes first, so a failure leaves the account as the handle for
+  the next run. A failure is logged by type. A run is idempotent: `DeleteData` must tolerate a
+  repeat, and `DeleteAccount` acts once, so several replicas can run it.
+- The deletion notice goes to the login the account had, read from the session identity before
+  the request. It holds the revoke link, the due time and what was requested. It holds no other
+  link and no data of the account. No mail follows the removal.
 - The Vue form is `GovueDeleteForm`: a password field and a `GovueConfirmDialog` that names the
-  consequence before the request leaves. A wrong password shows the `invalid_credentials` text
-  and a 429 names the wait from `retryAfter`. After a 200 the view says the account is gone.
+  consequence and the period before the request leaves. A wrong password shows the
+  `invalid_credentials` text and a 429 names the wait from `retryAfter`. After a 200 the view
+  emits `queued` and says the due time and that the mail holds the revoke link.
 - Security considerations:
-  - Re-authentication: a session alone does not delete. The current password goes through
-    `VerifyPassword`, a wrong one answers 403 `invalid_credentials`, as for the password change,
-    and the per account limit counts wrong attempts only.
-  - No deletion via GET: the route accepts POST only and answers 405 to anything else, so no
-    link, image or prefetch deletes an account.
-  - CSRF: the handler runs `net/http.CrossOriginProtection` and a strict JSON body, and the
-    route sits behind the session bound `csrf.Protector` middleware. The form sends the token
-    through `createClient`'s `csrfToken`.
-  - Pending tokens: `Drop` removes them, since a pending record holds the new address. A token
-    that survives fails anyway, `SetLogin` finds no account and the answer is `token_invalid`.
-  - The app's own data: `page.Store` reaches the account only. Everything else the site holds
-    about the person goes through a hook, see the open questions.
-  - Idempotent result: a repeated or racing delete answers the same 200. A request that arrives
-    after the sessions ended answers 401 as every route does.
-  - Notice mail: sent after the commit, with the same constraints as the change notice: no
-    token, no link that changes anything, what changed and when. A send failure is logged by
-    type and does not undo the deletion.
+  - Re-authentication: a session alone does not queue a deletion. The current password goes
+    through `VerifyPassword`, a wrong one answers 403 `invalid_credentials`, as for the
+    password change, and the per account limit counts wrong attempts only.
+  - No deletion via GET: both routes accept POST only and answer 405 to anything else, so no
+    link, image, prefetch or mail scanner queues or revokes a deletion.
+  - CSRF: `delete` runs `net/http.CrossOriginProtection` and a strict JSON body, and sits
+    behind the session bound `csrf.Protector` middleware. The form sends the token through
+    `createClient`'s `csrfToken`. `delete/revoke` has no session, so it keeps the origin check
+    and the per client limit, and a forged request needs the token.
+  - Pending tokens: `Drop` removes the pending mail change of the account at the request,
+    since that record holds the new address. A token that survives fails anyway. The revoke
+    token is put after the drop.
+  - The new risk: the revoke token in a mailbox is the whole proof of the revocation. The harm
+    is bounded: whoever holds it can only keep the account.
+  - A thief with a session and the password can queue a deletion. The notice goes to the
+    address, and the owner revokes within the period.
+  - The app's own data: `AllowDelete` can refuse a deletion, and `DeleteData` removes the data
+    when the period ends. `page.Store` reaches the account only.
+  - Idempotent result: a repeated request answers the same 200 with the first due time, and a
+    repeated revoke answers `token_invalid`. A request after the sessions ended answers 401.
+  - Notice mail: sent after the answer. A send failure is logged by type and does not undo the
+    queued deletion.
 
 ### Password and rate limit
 
@@ -240,9 +286,10 @@ before any code is written.
 
 ### CSRF and bearer clients
 
-- Every POST except `email/confirm` runs `net/http.CrossOriginProtection` inside the handler,
-  as `account.Handlers` does, and sits behind the site's session bound `csrf.Protector`
-  middleware. `email/confirm` keeps the origin check only, see the security section above.
+- Every POST except `email/confirm` and `delete/revoke` runs
+  `net/http.CrossOriginProtection` inside the handler, as `account.Handlers` does, and sits
+  behind the site's session bound `csrf.Protector` middleware. The two routes keep the origin
+  check only, see the security sections.
 - The Vue client sends the token through `createClient`'s `csrfToken`.
 - The OIDC link is a browser redirect and needs a cookie session. A bearer client
   (`isBearerClient`) gets no link control, as `GovuePasskeyButton` gets no button.
@@ -268,6 +315,9 @@ before any code is written.
   override, and is hidden by a `false` flag of `info` or a prop.
 - `GovueEmailConfirm` reads the token from the link and posts it. It needs no session and is
   mounted on its own page, outside `GovueAccountView`.
+- `GovueDeleteRevoke` is the same shape for `delete/revoke`: it reads the token from the link
+  in the deletion notice, posts it and says the deletion is cancelled. No session, no
+  `GovueAccountView`: login is blocked during the grace period, see the open questions.
 - They build on `GovueCard`, `GovueField`, `GovueInput`, `GovueButton`, `useForm` and
   `localizeError`. Texts go into `en.ts`, `de.ts` and `deFormal.ts` under `govue.account`.
   The server message is never shown, the code decides the text.
@@ -279,8 +329,8 @@ before any code is written.
 
 - wishlist replaces `POST link`, the `oidc_enabled` field of its session answer and the
   `Next` marker with this block. Its `IdentityBackend` becomes the `OIDCLinks` adapter.
-- wishlist has no mail change in the files read. It adds the three `page.Store` methods and a
-  pending table, and it decides its hook for the deletion.
+- wishlist has no mail change in the files read. It adds the six `page.Store` methods and a
+  pending table, and it writes its `DeleteData` and the schedule of `RunPurge`.
 
 ## Alternatives
 
@@ -301,15 +351,22 @@ before any code is written.
   the owner decided that the mail address is the login identity.
 - Leave deletion for a later issue. Dropped: the owner put it into the first round, and each
   site would build the password check and the ending of the sessions again.
+- Delete at once. Dropped: the owner chose a grace period with revocation, so a stolen session
+  or a wrong click cannot destroy an account with no way back.
 
 ## Open questions
 
-- What does the hook for the app's own data look like on a deletion? Open: a callback before or
-  after `DeleteAccount`, inside the store transaction or not, and what its failure does to the
-  deletion. The owner decides.
-- Is a deletion immediate, or does it have a grace period? Open: a grace period needs a
-  disabled account state, a way back and a purge, and changes the notice mail and the pending
-  tokens. The owner decides.
+- How does a person revoke a deletion? Recommend the token in the deletion notice: it needs no
+  session, it is single use and hashed, bound to the account, and `POST delete/revoke` is the
+  route. The owner confirms the route and the proof at acceptance.
+- Is login blocked during the grace period? Recommend yes, with the one generic login answer
+  and every session ended at the request: the person revokes through the mail, and the state
+  never shows to a stranger. The owner confirms, since allowing login would add a revoke path
+  for a signed in person and a pending state in `info`.
+- Who runs the removal job? Recommend the site, through `page.RunPurge` started at startup, as
+  with `optin`, and safe for several replicas. The owner confirms.
+- Is `DeleteData(ctx, accountID) error` the right reading of the owner's answer? It is the
+  counterpart of `AllowDelete`, called when the grace period ends. The owner confirms.
 
 ## Related
 
