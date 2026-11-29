@@ -16,6 +16,7 @@ import (
 
 	"github.com/ostendorf-cloud/govue/account"
 	"github.com/ostendorf-cloud/govue/account/accounttest"
+	"github.com/ostendorf-cloud/govue/account/page"
 	"github.com/ostendorf-cloud/govue/analytics"
 	"github.com/ostendorf-cloud/govue/api"
 	"github.com/ostendorf-cloud/govue/appassoc"
@@ -67,6 +68,11 @@ type app struct {
 	accountStore  *accounttest.MemoryStore
 	authLimiter   *ratelimit.Limiter
 	authRateLimit *middleware.RateLimit
+
+	// accountLimiter is the wrong password budget per account, the one value
+	// the password change and the account page both hold. See buildAccounts.
+	accountLimiter *ratelimit.Limiter
+	accountPage    *page.Handlers
 
 	// passkeys are the passkey handlers and passkeyStore their memory store.
 	// Both are nil unless PASSKEY_RP_ID is set. See buildPasskeys.
@@ -434,6 +440,7 @@ func (a *app) handler() http.Handler {
 			a.protector.Middleware, a.sessions.Middleware)
 	}
 	a.mountAccounts(mux, route, checked)
+	a.mountAccountPage(mux, route)
 	a.mountPasskeys(mux, route)
 	a.mountContact(mux)
 	a.mountDevices(mux, route, checked)

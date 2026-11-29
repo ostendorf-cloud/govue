@@ -10,6 +10,7 @@ import (
 
 	"github.com/ostendorf-cloud/govue/account"
 	"github.com/ostendorf-cloud/govue/account/accounttest"
+	"github.com/ostendorf-cloud/govue/account/page"
 	"github.com/ostendorf-cloud/govue/internal/bearer"
 	"github.com/ostendorf-cloud/govue/middleware"
 	"github.com/ostendorf-cloud/govue/ratelimit"
@@ -55,6 +56,8 @@ func (a *app) buildAccounts() error {
 		return fmt.Errorf("example: account service: %w", err)
 	}
 
+	a.accountLimiter = page.DefaultAccountLimiter()
+
 	handlers, err := account.NewHandlers(account.HandlerConfig{
 		Service: service,
 		// The account id is the session's subject, whatever the login path.
@@ -66,23 +69,21 @@ func (a *app) buildAccounts() error {
 		EndSession: func(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
 			return a.sessions.End(ctx, w, r)
 		},
-		CurrentIdentity: func(r *http.Request) (account.Identity, bool, error) {
-			if err := session.ErrorFromContext(r.Context()); err != nil {
-				return account.Identity{}, false, err
-			}
-			s, ok := session.FromContext(r.Context())
-			if !ok {
-				return account.Identity{}, false, nil
-			}
-			return account.Identity{ID: s.Subject, Login: s.Username}, true, nil
-		},
+		CurrentIdentity: a.currentIdentity,
 		// The same origins the CSRF protector trusts.
 		TrustedOrigins: a.cfg.allowedOrigins,
+		// The wrong password budget of an account, shared with the account
+		// page below: one limiter value, one budget.
+		AccountLimiter: a.accountLimiter,
 	})
 	if err != nil {
 		return fmt.Errorf("example: account handlers: %w", err)
 	}
 	a.accounts = handlers
+
+	if err := a.buildAccountPage(service); err != nil {
+		return err
+	}
 
 	if err := a.buildDevices(service); err != nil {
 		return err
@@ -99,6 +100,19 @@ func (a *app) buildAccounts() error {
 	a.authRateLimit = authRateLimit
 
 	return nil
+}
+
+// currentIdentity is the account of the session on the request. The account
+// handlers and the account page share it.
+func (a *app) currentIdentity(r *http.Request) (account.Identity, bool, error) {
+	if err := session.ErrorFromContext(r.Context()); err != nil {
+		return account.Identity{}, false, err
+	}
+	s, ok := session.FromContext(r.Context())
+	if !ok {
+		return account.Identity{}, false, nil
+	}
+	return account.Identity{ID: s.Subject, Login: s.Username}, true, nil
 }
 
 // startSession turns a verified identity into a cookie session. The account
