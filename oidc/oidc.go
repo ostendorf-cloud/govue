@@ -35,6 +35,13 @@
 // Nothing here imports the session package. A [Login] is a plain value, and an
 // application that signs it some other way is free to.
 //
+// [Login.Link] marks a login that links the provider identity to an account
+// that already has a session, instead of signing anyone in. Its cookie name is
+// "lk" and it is left out when false, so a sign in writes the same cookie as
+// before and a cookie written before the field existed reads as a sign in. It
+// holds no account id: whoever finishes the link takes the account from the
+// session of the request.
+//
 // # The two handlers
 //
 // [NewHandlers] is the whole flow already assembled: [Handlers.Login] starts a
@@ -229,6 +236,15 @@ type Login struct {
 	// whoever started the login, so a caller checks that it is a path on its
 	// own site before redirecting to it. This package only carries it.
 	Next string `json:"nx,omitempty"`
+
+	// Link marks a login that links the provider identity to the account of
+	// a session that already exists, instead of signing anyone in. The false
+	// zero value is a sign in, so a cookie written before the field existed
+	// reads as one. It is a mode flag and holds no account id: whoever
+	// finishes the link takes the account from the session of the request,
+	// never from this cookie. This package only carries it. [NewLogin] leaves
+	// it false.
+	Link bool `json:"lk,omitempty"`
 }
 
 // NewLogin generates the state, the nonce and the PKCE verifier, each from 32

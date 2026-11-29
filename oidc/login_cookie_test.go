@@ -5,6 +5,7 @@ package oidc_test
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -86,4 +87,109 @@ func TestATamperedLoginCookieIsRefused(t *testing.T) {
 	if err := codec.Decode(string(tampered), &back); err == nil {
 		t.Error("an edited login cookie was accepted")
 	}
+}
+
+// legacyLogin is the Login of a release before the Link field. A cookie it
+// wrote is still in a browser when a site upgrades, and must keep working.
+type legacyLogin struct {
+	State    string `json:"st"`
+	Nonce    string `json:"no"`
+	Verifier string `json:"cv"`
+	Next     string `json:"nx,omitempty"`
+}
+
+func TestLoginLink(t *testing.T) {
+	t.Parallel()
+
+	key := make([]byte, session.MinKeyBytes)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	codec, err := session.NewCodec(session.CodecConfig{Key: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("a cookie written before the field is a sign in", func(t *testing.T) {
+		t.Parallel()
+
+		old := legacyLogin{State: "fake-state", Nonce: "fake-nonce", Verifier: "fake-verifier", Next: "/lists/7"}
+		value, err := codec.Encode(old, 10*time.Minute)
+		if err != nil {
+			t.Fatalf("Encode: %v", err)
+		}
+
+		var back oidc.Login
+		if err := codec.Decode(value, &back); err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if back.Link {
+			t.Error("a cookie without lk reads as a link")
+		}
+		want := oidc.Login{State: old.State, Nonce: old.Nonce, Verifier: old.Verifier, Next: old.Next}
+		if back != want {
+			t.Errorf("the login came back as %+v, want %+v", back, want)
+		}
+		if !back.MatchesState(old.State) {
+			t.Error("the state of an old cookie does not match")
+		}
+	})
+
+	t.Run("a sign in writes no lk", func(t *testing.T) {
+		t.Parallel()
+
+		login, err := oidc.NewLogin("/lists/7")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if login.Link {
+			t.Fatal("NewLogin returned a link")
+		}
+
+		raw, err := json.Marshal(login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, has := fields["lk"]; has {
+			t.Errorf("a sign in carries lk: %s", raw)
+		}
+	})
+
+	t.Run("a link survives the signed cookie", func(t *testing.T) {
+		t.Parallel()
+
+		login, err := oidc.NewLogin("/account")
+		if err != nil {
+			t.Fatal(err)
+		}
+		login.Link = true
+
+		raw, err := json.Marshal(login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if fields["lk"] != true {
+			t.Errorf("a link is written as %s, want lk true", raw)
+		}
+
+		value, err := codec.Encode(login, 10*time.Minute)
+		if err != nil {
+			t.Fatalf("Encode: %v", err)
+		}
+		var back oidc.Login
+		if err := codec.Decode(value, &back); err != nil {
+			t.Fatalf("Decode: %v", err)
+		}
+		if back != login || !back.Link {
+			t.Errorf("the link came back as %+v, want %+v", back, login)
+		}
+	})
 }
