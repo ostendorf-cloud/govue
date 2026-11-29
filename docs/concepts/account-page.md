@@ -1,7 +1,7 @@
 # Account page
 
-The design of the account page building block, issue 301. The owner decides the open questions
-before any code is written.
+The design of the account page building block, issue 301. The owner answered every open
+question on 2026-11-29. The concept is accepted before any code is written.
 
 ## Problem
 
@@ -34,6 +34,8 @@ before any code is written.
   The person can revoke it through the mail until then.
 - The site can refuse a deletion through `AllowDelete` and removes its own data through
   `DeleteData`.
+- One function, `RunDeletions`, removes the due accounts. It is idempotent, safe when two runs
+  overlap and exits when nothing is due. An external cron calls it, and govue runs no job.
 - Tests pin the visible and the hidden state of every control, in light and dark mode, in
   German and English.
 - The module README documents the block and carries an example.
@@ -182,10 +184,19 @@ before any code is written.
 
 ### Account deletion
 
-- The owner decided that a deletion has a grace period with revocation. `POST delete` queues the
-  deletion and sends the deletion notice mail. The account is removed after the period, unless
-  the person revokes. The rest of this block is a proposal, and the open questions name what
-  the owner confirms at acceptance.
+- Decided by the owner on 2026-11-29:
+  - A deletion has a grace period with revocation. `POST delete` queues the deletion and sends
+    the deletion notice mail. The account is removed after the period, unless the person
+    revokes.
+  - Revocation is `POST delete/revoke` without a session. The proof is the token from the
+    notice mail, single use and bound to the account.
+  - Login is blocked during the period, with the one generic login answer, and every session
+    ends at the request.
+  - The removal runs from an external cron, in Kubernetes a CronJob. No job lives in the process.
+  - `DeleteData(ctx, accountID) error` is the app's removal hook, called at the end of the
+    period.
+- The names, the default period and the store methods below are this doc's proposal for the
+  code.
 - `POST delete` takes `current_password`. It is an authenticated action: it needs a session and
   the current password, and no TOTP code in this round.
 - The grace period is `Config.DeleteGrace`. Zero means `DefaultDeleteGrace`, proposed as 7 days,
@@ -194,8 +205,8 @@ before any code is written.
   - `HandlerConfig.AllowDelete(r *http.Request, accountID string) error` sits next to
     `AllowSignup`. It runs before the deletion is queued and can refuse it. A returned
     `*api.Error` is answered as it is, any other error as 403 without its text, nil allows.
-  - `DeleteData(ctx, accountID) error` is the site's removal of its own data, called when the
-    grace period ends. It is a reading of the owner's answer, confirmed at acceptance.
+  - `DeleteData(ctx, accountID) error` is the site's removal of its own data, called by the
+    removal job when the grace period ends.
 - The order: method, origin, strict body, session, account limit (`Peek`), password check,
   `AllowDelete`, queue, drop the pending mail change tokens, put the revoke token, end sessions,
   answer. The hook follows the password check, so a refusal tells nothing to a stranger.
@@ -203,29 +214,41 @@ before any code is written.
 - Interfaces on `page.Store`, each with its reason:
   - `QueueDeletion(ctx, id, due) (queued bool, err error)`: marks the account. A repeat keeps
     the first due time and reports `queued` false, so the notice is sent once.
-  - `ClearDeletion(ctx, id)`: the revocation. The store holds the state, so govue needs a way
-    to undo it.
-  - `DueDeletions(ctx, now, limit)`: the ids whose due time passed, for the job. Nothing else
-    in the interface can find them.
+  - `ClearDeletion(ctx, id, now)`: the revocation. The store holds the state, so govue needs a
+    way to undo it. It acts only before the due time, so a revoke never races a claim.
+  - `ClaimDeletions(ctx, now, limit, lease)`: returns the ids whose due time passed and marks
+    them claimed until `now` plus `lease`. A claimed account is not returned again before the
+    lease ends. Nothing else in the interface can find due accounts, and the claim keeps two
+    overlapping runs apart.
   - `DeleteAccount(ctx, id)`: deletes or anonymises the account, the site's choice, with the
-    rows it keeps with it, such as the OIDC links. It acts only on an account still queued and
-    due, so a revoke that wins stops the job.
+    rows it keeps with it, such as the OIDC links. It acts only on an account still queued
+    and due.
 - The state during the period: every session ends at the request, through the `EndSessions`
   callback of the password change, after the store commit, the caller's too. Login stays
-  refused: the site's `FindByLogin` answers `ErrNotFound` or an empty `PasswordHash` for a
-  queued account, which `account.Store` already allows, so `account` changes nothing. A
-  pending mail change of the account answers `token_invalid`.
+  refused with the one generic login answer: the site's `FindByLogin` answers `ErrNotFound` or
+  an empty `PasswordHash` for a queued account, which `account.Store` already allows, so
+  `account` changes nothing. A pending mail change of the account answers `token_invalid`.
 - Revocation: `POST delete/revoke` takes the token from the deletion notice and nothing else.
   It needs no session, calls `ClearDeletion`, answers an empty 200 and starts no session. Every
   unknown, expired, used or foreign token answers `token_invalid`.
 - The revoke token is 32 random bytes in the link query. Only SHA-256 over a domain separator of
   its own and the token is stored, with the account id, so it cannot confirm a mail change. It
   is single use and expires at the due time. A new request replaces it.
-- The job: `page.Purge(ctx, now)` and `page.RunPurge`, as `optin` has. The site starts
-  `RunPurge` at startup. A run takes `DueDeletions`, then per account calls `DeleteData` and
-  then `DeleteAccount`. The data goes first, so a failure leaves the account as the handle for
-  the next run. A failure is logged by type. A run is idempotent: `DeleteData` must tolerate a
-  repeat, and `DeleteAccount` acts once, so several replicas can run it.
+- The removal job is one function, `Handlers.RunDeletions(ctx) (removed int, err error)`. It is
+  a one shot run for an external cron. govue ships no binary and no CronJob: the site writes a
+  small `cmd` that builds its handlers, calls `RunDeletions` once and exits, and its own chart
+  holds the CronJob. govue starts no goroutine and no ticker for it.
+  - A run claims the due accounts through `ClaimDeletions` in batches of 100 and ends when a
+    claim returns nothing, so it exits with `0` and a nil error when nothing is due.
+  - Per account it calls `DeleteData` and then `DeleteAccount`. The data goes first, so a
+    failure leaves the account queued as the handle for a later run.
+  - A failure is logged by type, the run goes on with the next account, and the returned error
+    joins the failures, so the `cmd` can exit non zero.
+  - Idempotent and safe when two runs overlap: the claim hides an account from the other run,
+    `DeleteData` must tolerate a repeat, and `DeleteAccount` acts once.
+  - The lease is `Config.DeleteLease`. Zero means `DefaultDeleteLease`, proposed as 15 minutes.
+    A crashed run releases its accounts when the lease ends. Keep it below the cron interval,
+    or a failed account waits for a second run.
 - The deletion notice goes to the login the account had, read from the session identity before
   the request. It holds the revoke link, the due time and what was requested. It holds no other
   link and no data of the account. No mail follows the removal.
@@ -252,6 +275,9 @@ before any code is written.
     address, and the owner revokes within the period.
   - The app's own data: `AllowDelete` can refuse a deletion, and `DeleteData` removes the data
     when the period ends. `page.Store` reaches the account only.
+  - The job: govue mounts no route that runs or speeds up a removal, so no request can force
+    one. The run uses the site's own store credentials. A revoke acts only before the due time
+    and a claim only after it, so a revoked account never loses its data.
   - Idempotent result: a repeated request answers the same 200 with the first due time, and a
     repeated revoke answers `token_invalid`. A request after the sessions ended answers 401.
   - Notice mail: sent after the answer. A send failure is logged by type and does not undo the
@@ -317,7 +343,7 @@ before any code is written.
   mounted on its own page, outside `GovueAccountView`.
 - `GovueDeleteRevoke` is the same shape for `delete/revoke`: it reads the token from the link
   in the deletion notice, posts it and says the deletion is cancelled. No session, no
-  `GovueAccountView`: login is blocked during the grace period, see the open questions.
+  `GovueAccountView`: login is blocked during the grace period.
 - They build on `GovueCard`, `GovueField`, `GovueInput`, `GovueButton`, `useForm` and
   `localizeError`. Texts go into `en.ts`, `de.ts` and `deFormal.ts` under `govue.account`.
   The server message is never shown, the code decides the text.
@@ -330,7 +356,8 @@ before any code is written.
 - wishlist replaces `POST link`, the `oidc_enabled` field of its session answer and the
   `Next` marker with this block. Its `IdentityBackend` becomes the `OIDCLinks` adapter.
 - wishlist has no mail change in the files read. It adds the six `page.Store` methods and a
-  pending table, and it writes its `DeleteData` and the schedule of `RunPurge`.
+  pending table. It writes its `DeleteData`, a small `cmd` that calls `RunDeletions`, and the
+  CronJob in its own chart.
 
 ## Alternatives
 
@@ -353,20 +380,13 @@ before any code is written.
   site would build the password check and the ending of the sessions again.
 - Delete at once. Dropped: the owner chose a grace period with revocation, so a stolen session
   or a wrong click cannot destroy an account with no way back.
+- An in process removal job started by govue, as `optin.RunPurge`. Dropped: the owner chose an
+  external cron, a CronJob in Kubernetes. A ticker also runs once per replica and stops with the
+  pod, and a one shot run shows in the job history of the cluster.
 
 ## Open questions
 
-- How does a person revoke a deletion? Recommend the token in the deletion notice: it needs no
-  session, it is single use and hashed, bound to the account, and `POST delete/revoke` is the
-  route. The owner confirms the route and the proof at acceptance.
-- Is login blocked during the grace period? Recommend yes, with the one generic login answer
-  and every session ended at the request: the person revokes through the mail, and the state
-  never shows to a stranger. The owner confirms, since allowing login would add a revoke path
-  for a signed in person and a pending state in `info`.
-- Who runs the removal job? Recommend the site, through `page.RunPurge` started at startup, as
-  with `optin`, and safe for several replicas. The owner confirms.
-- Is `DeleteData(ctx, accountID) error` the right reading of the owner's answer? It is the
-  counterpart of `AllowDelete`, called when the grace period ends. The owner confirms.
+None. The owner answered every question on 2026-11-29.
 
 ## Related
 
