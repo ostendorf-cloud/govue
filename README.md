@@ -888,6 +888,11 @@ not a struct field.
 Not a struct, a constructor: `New(burst, per, maxKeys)`. `per` at or below zero becomes 1 second,
 and `maxKeys` below 1 becomes 1. `burst` has no floor: zero refuses every request for every key.
 
+`Limiter.Peek(key)` answers whether `Take` would be allowed, with the same wait, and spends
+nothing and tracks no new key. It is for limiting failed attempts, such as wrong API keys per
+client address: check the address with `Peek` before the key lookup, and call `Take` only after
+a failed lookup.
+
 ### httpserver.Config
 
 | Field               | Default                                    |

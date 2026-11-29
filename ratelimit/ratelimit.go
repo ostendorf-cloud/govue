@@ -16,6 +16,22 @@
 // sweep, one arbitrary bucket is evicted to make room. That can only reset an
 // unlucky key's limit early, never cause a request that should be allowed to
 // be denied.
+//
+// # Limiting failed attempts
+//
+// Take always spends a token, and a spent token cannot be given back. A
+// service that limits failed API key attempts per client address therefore
+// cannot call Take before it looks the key up: a valid key would spend from
+// the budget of its own address. Peek is the read only half for that case.
+// The service asks Peek for the client address first and refuses an address
+// that is over its budget before it looks the key up. Only a failed lookup
+// calls Take on that address, so a valid key from an address with budget left
+// spends nothing and creates no bucket.
+//
+// Peek and Take do not share a lock across the two calls. A caller that
+// passed Peek can still be beaten to the last token by a concurrent caller,
+// and Take then reports that with its own false result. Take stays the one
+// place where a token is spent and where the budget is enforced.
 package ratelimit
 
 import (
@@ -125,6 +141,33 @@ func (l *Limiter) Take(key string) (bool, time.Duration) {
 		return true, 0
 	}
 	return false, l.wait(b.tokens)
+}
+
+// Peek reports whether Take for key would be allowed right now, without
+// spending a token. If it would not, the returned duration is how long until
+// a token becomes available, the same hint Take returns.
+//
+// Peek changes nothing: it spends no token, starts no bucket, sweeps nothing
+// and moves no timestamp, so the number of tracked keys never grows through
+// it. A key with no bucket reads as a full one, which is what Take would
+// start it with. The answer follows the refill up to the moment of the call.
+//
+// The result is a snapshot. A concurrent Take can spend the last token right
+// after Peek returned true, so a caller that then needs the token still calls
+// Take and honours its answer. See the package documentation for the failed
+// attempts pattern this exists for.
+func (l *Limiter) Peek(key string) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	tokens := l.burst
+	if b, tracked := l.buckets[key]; tracked {
+		tokens = l.refill(b.tokens, l.clock().Sub(b.touchedAt))
+	}
+	if tokens >= 1 {
+		return true, 0
+	}
+	return false, l.wait(tokens)
 }
 
 // Len reports the number of keys currently tracked. It exists for tests and
