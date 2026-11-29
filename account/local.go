@@ -413,6 +413,64 @@ func (s *Service) ChangePassword(ctx context.Context, id Identity, current, next
 	return nil
 }
 
+// VerifyPassword checks password against the stored hash of the account
+// behind id, for a step that needs the password again while a session exists,
+// such as a mail change or an account deletion. It returns nil when the
+// account still exists under id.Login with id.ID and the password matches.
+//
+// Every refusal answers [ErrInvalidCredentials], unwrapped, after one Argon2id
+// derivation: an unknown login, an identity of another account, an account
+// without a password, a corrupted hash and a wrong password cost the same.
+// [ErrHashingBusy] and a wrapped store error mean nothing was decided and stay
+// their own errors. No TOTP code is involved: the session proved the second
+// factor. The caller limits the wrong answers, see [WrongPasswordKey].
+func (s *Service) VerifyPassword(ctx context.Context, id Identity, password string) error {
+	rec, found, err := s.lookup(ctx, id.Login)
+	if err != nil {
+		return err
+	}
+
+	// rec is the zero Record when nothing was found, so the derivation runs
+	// against an empty hash and costs what a real check costs.
+	check, err := s.hasher.VerifyPassword(ctx, rec.PasswordHash, password)
+	if errors.Is(err, ErrHashingBusy) {
+		return err
+	}
+
+	if !found || rec.ID != id.ID || !check.Match {
+		return ErrInvalidCredentials
+	}
+
+	return nil
+}
+
+// HasPassword reports whether the account behind id has a password, which
+// means its stored hash is not empty. An account that signed up with a
+// provider only may have none. An unknown login, or an identity whose id is
+// not the account's, reports false. A store failure is returned wrapped.
+// Nothing is derived, so it is cheap.
+func (s *Service) HasPassword(ctx context.Context, id Identity) (bool, error) {
+	rec, found, err := s.lookup(ctx, id.Login)
+	if err != nil {
+		return false, err
+	}
+
+	return found && rec.ID == id.ID && rec.PasswordHash != "", nil
+}
+
+// EndSessions ends every session of the account with this id through the
+// [ServiceConfig.EndSessions] callback, for a step outside a password change
+// that must end them, such as the revocation of an account deletion. The
+// callback runs with ctx detached from its cancellation, so a client that
+// hangs up does not stop it, and bounded by
+// [ServiceConfig.EndSessionsTimeout].
+//
+// It returns the callback's error as it is, never [ErrSessionsNotEnded], which
+// belongs to a password change that committed.
+func (s *Service) EndSessions(ctx context.Context, id string) error {
+	return s.endAllSessions(ctx, id)
+}
+
 // endAllSessions calls EndSessions with ctx detached from its cancellation,
 // so its values stay and a client that hangs up does not stop it, and bounded
 // by the configured timeout, so a hung callback cannot hold the call
