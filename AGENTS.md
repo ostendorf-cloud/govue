@@ -241,12 +241,18 @@ repeated here.
   field is set, and `New` names every missing field of an enabled control, never a silent off.
   It imports `account` and never `session`. `AccountLimiter` is the one value the site also
   passes to `account.HandlerConfig.AccountLimiter`. Its routes so far are `Info`, `Email`,
-  `EmailConfirm` and `OIDCLink`, and `OIDCLinkHandlers` is the finish behind the site's callback,
+  `EmailConfirm`, `OIDCLink`, `Delete` and `DeleteRevoke`, and `OIDCLinkHandlers` is the finish
+  behind the site's callback,
   which reads `Login.Link` to pick it. The link takes the account from the current session, never
   from the cookie, starts no session and ends every failure in `?link=failed`. `Email` follows
   the nine steps of the concept, and a refused mailbox, an own address and a taken address all
   answer the same 202. `EmailConfirm` takes the token only, needs no session and sits outside
   `csrf.Protector`. Mail leaves after the answer, and `Handlers.Wait` drains it at shutdown.
+  `Delete` queues a deletion with a grace period and ends every session. A repeat answers 401
+  through `CurrentIdentity`. `DeleteRevoke` takes a hashed single use token and no session. A
+  queued account is unknown on every sign in path. `RunDeletions` is one shot for the site's
+  CronJob, with no goroutine. `MemoryDeletions` is the in memory queue and `page/pagetest` the
+  conformance suite of a site.
 - `passkey` holds WebAuthn passkeys next to the password and TOTP login: `Config`, the five
   method `Store`, the single use `ChallengeStore` with a bounded in memory default, and the JSON
   handlers. It imports `account` for `Identity` only and never `session`. Its `StartSession` has
