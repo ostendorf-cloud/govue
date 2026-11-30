@@ -72,10 +72,12 @@ type Config struct {
 	ConfirmURL string
 
 	// MailLimiter is the global ceiling of the mail change, never refunded.
-	// Nil: 50 per hour.
+	// It counts under one key, so its size is one. Nil: [DefaultMailLimiter],
+	// 50 per hour.
 	MailLimiter *ratelimit.Limiter
 
-	// MailboxLimiter counts per mailbox key. Nil: 3 per hour.
+	// MailboxLimiter counts per mailbox key, see [mail.MailboxKey]. Nil:
+	// [DefaultMailboxLimiter], 3 per hour.
 	MailboxLimiter *ratelimit.Limiter
 
 	// Changed runs after a mail change stands. Nil: none.
