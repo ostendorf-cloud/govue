@@ -95,6 +95,30 @@ func TestDefaultAccountLimiter(t *testing.T) {
 	}
 }
 
+// TestDefaultAccountLimiterKeepsAccountsApart pins the key bound: a take on
+// one account must not evict a spent account and hand it a fresh budget.
+func TestDefaultAccountLimiterKeepsAccountsApart(t *testing.T) {
+	t.Parallel()
+
+	l := DefaultAccountLimiter()
+	l.Now = func() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) }
+
+	for range 5 {
+		l.Take("account-a")
+	}
+	if allowed, _ := l.Take("account-a"); allowed {
+		t.Fatal("sixth take on account a allowed, want a spent budget")
+	}
+
+	if allowed, _ := l.Take("account-b"); !allowed {
+		t.Fatal("first take on account b refused, want a fresh budget")
+	}
+
+	if allowed, _ := l.Take("account-a"); allowed {
+		t.Error("account a allowed after a take on account b, want it still refused")
+	}
+}
+
 func TestNewWarnsAboutAPrivateLimiter(t *testing.T) {
 	t.Parallel()
 
