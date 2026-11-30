@@ -81,8 +81,9 @@ func (m *MemoryDeletions) QueueDeletion(ctx context.Context, id string, hash Tok
 	return true, due, nil
 }
 
-// ClearDeletion implements [Store]. A due or past due account is late: a
-// revoke never races a claim.
+// ClearDeletion implements [Store]. A due or past due account is late, and so
+// is a claimed one, whatever the clock says: once a job has claimed the account
+// it deletes the data, so a revoke never races a claim.
 func (m *MemoryDeletions) ClearDeletion(ctx context.Context, hash TokenHash, now time.Time) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -96,7 +97,7 @@ func (m *MemoryDeletions) ClearDeletion(ctx context.Context, hash TokenHash, now
 		return "", ErrNotFound
 	}
 
-	if !now.Before(m.byID[id].due) {
+	if q := m.byID[id]; !now.Before(q.due) || !q.claimedUntil.IsZero() {
 		return "", ErrNotFound
 	}
 

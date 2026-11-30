@@ -138,6 +138,49 @@ func TestMemoryDeletionsClearIsOnlyEarly(t *testing.T) {
 	}
 }
 
+// A job whose clock runs ahead claims the account before the revoking process
+// thinks it is due. The revoke must lose, or the job deletes the data of an
+// account the person kept.
+func TestMemoryDeletionsClearAfterClaim(t *testing.T) {
+	t.Parallel()
+
+	due := delNow.Add(time.Hour)
+
+	tests := []struct {
+		name  string
+		claim time.Time
+		lease time.Duration
+		clear time.Time
+	}{
+		{"claim at the due time, revoke a minute before", due, 15 * time.Minute, due.Add(-time.Minute)},
+		{"claim at the due time, revoke a nanosecond before", due, 15 * time.Minute, due.Add(-time.Nanosecond)},
+		{"the lease ended, the revoke is still early", due, time.Minute, due.Add(-time.Hour)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			m := NewMemoryDeletions(nil)
+			if _, _, err := m.QueueDeletion(t.Context(), "acct-1", hashA, due); err != nil {
+				t.Fatalf("QueueDeletion: %v", err)
+			}
+
+			if ids, err := m.ClaimDeletions(t.Context(), tt.claim, 10, tt.lease); err != nil || !slices.Equal(ids, []string{"acct-1"}) {
+				t.Fatalf("ClaimDeletions = %v %v, want [acct-1]", ids, err)
+			}
+
+			if _, err := m.ClearDeletion(t.Context(), hashA, tt.clear); !errors.Is(err, ErrNotFound) {
+				t.Errorf("ClearDeletion of a claimed account = %v, want ErrNotFound", err)
+			}
+
+			if !m.Queued("acct-1") {
+				t.Error("a refused revoke un-queued the account")
+			}
+		})
+	}
+}
+
 func TestMemoryDeletionsClaim(t *testing.T) {
 	t.Parallel()
 

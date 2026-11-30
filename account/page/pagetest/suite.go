@@ -45,6 +45,8 @@
 //   - [page.Store.QueueDeletion] keeps the first hash and due time on a repeat,
 //     [page.Store.ClearDeletion] refuses an unknown, a used and a late hash,
 //     and [page.Store.ClaimDeletions] hides an account until its lease ends
+//   - [page.Store.ClearDeletion] also refuses a claimed account, whatever the
+//     clock of the caller says, so a revoke never races the job
 //
 // The deletion subtests are skipped for a config without
 // [page.Config.DeleteData], since the deletion is off there. The store checks
@@ -143,6 +145,7 @@ func Run(t *testing.T, h Harness) {
 		{"QueueDeletion/RepeatKeepsTheFirst", checkQueueRepeat},
 		{"ClearDeletion/RefusesUnknownUsedAndLate", checkClearRefusals},
 		{"ClaimDeletions/HidesUntilTheLeaseEnds", checkClaimLease},
+		{"ClearDeletion/RefusesAClaimedAccount", checkClearAfterClaim},
 	}
 
 	for _, c := range checks {
@@ -649,5 +652,30 @@ func checkClaimLease(t *testing.T, s Site) {
 
 	if !claim(due.Add(lease + time.Second)) {
 		t.Error("an account was not claimed again after its lease ended")
+	}
+}
+
+// A claimed account is late for a revoke whatever the clock of the revoking
+// process says: from the claim on the job deletes the data.
+func checkClearAfterClaim(t *testing.T, s Site) {
+	ctx := t.Context()
+	store := s.Config.Store
+	id := s.NewAccount(t).Identity.ID
+	hash := freshHash(t)
+	due := time.Now().Add(time.Hour)
+
+	if _, _, err := store.QueueDeletion(ctx, id, hash, due); err != nil {
+		t.Fatalf("QueueDeletion: %v", err)
+	}
+
+	ids, err := store.ClaimDeletions(ctx, due, 1000, 10*time.Minute)
+	if err != nil || !slices.Contains(ids, id) {
+		t.Fatalf("ClaimDeletions at the due time = %v %v, want the account", ids, err)
+	}
+
+	// The revoking process runs a minute behind the job, so by its clock the
+	// account is not due yet.
+	if got, err := store.ClearDeletion(ctx, hash, due.Add(-time.Minute)); !errors.Is(err, page.ErrNotFound) {
+		t.Errorf("ClearDeletion of a claimed account before its due time = %q %v, want ErrNotFound", got, err)
 	}
 }

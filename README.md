@@ -704,7 +704,8 @@ mux.Handle("POST /api/v1/account/delete/revoke", confirm(handlers.DeleteRevoke()
   `due` and `sessions_ended`. A repeat has no session left and answers 401, sends no mail and
   spends no wrong password budget.
 - The revoke token is 32 random bytes and only its hash is stored. `DeleteRevoke` needs no
-  session and starts none. An unknown, used or late token answers `token_invalid`.
+  session and starts none. An unknown, used or late token answers `token_invalid`. A claimed
+  account is late too, whatever the clock says, so a revoke never races the job.
 - A queued account must count as unknown on every sign in path, the lookup of a session
   included. `account/page/pagetest` is the suite that checks this against the site's own
   paths.

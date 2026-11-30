@@ -249,10 +249,10 @@ repeated here.
   answer the same 202. `EmailConfirm` takes the token only, needs no session and sits outside
   `csrf.Protector`. Mail leaves after the answer, and `Handlers.Wait` drains it at shutdown.
   `Delete` queues a deletion with a grace period and ends every session. A repeat answers 401
-  through `CurrentIdentity`. `DeleteRevoke` takes a hashed single use token and no session. A
-  queued account is unknown on every sign in path. `RunDeletions` is one shot for the site's
-  CronJob, with no goroutine. `MemoryDeletions` is the in memory queue and `page/pagetest` the
-  conformance suite of a site.
+  through `CurrentIdentity`. `DeleteRevoke` takes a hashed single use token and no session, and
+  a due or claimed account is late for it. A queued account is unknown on every sign in path.
+  `RunDeletions` is one shot for the site's CronJob, with no goroutine. `MemoryDeletions` is the
+  in memory queue and `page/pagetest` the conformance suite of a site.
 - `passkey` holds WebAuthn passkeys next to the password and TOTP login: `Config`, the five
   method `Store`, the single use `ChallengeStore` with a bounded in memory default, and the JSON
   handlers. It imports `account` for `Identity` only and never `session`. Its `StartSession` has

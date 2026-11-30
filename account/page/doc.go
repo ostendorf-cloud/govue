@@ -66,7 +66,8 @@
 // rate limit. It clears the queue, then ends every session of the account.
 // Between those two calls a request that already passed the session lookup can
 // still run, and that is the one window of the revoke. Every unknown, used or
-// late token answers token_invalid. A store failure answers 500 and leaves the
+// late token answers token_invalid, and an account the job has claimed is late
+// whatever the clock says. A store failure answers 500 and leaves the
 // token intact, so the same link works on a retry.
 //
 // [RunDeletions] removes the accounts that are due. It is one shot for an
@@ -137,7 +138,9 @@
 //     false.
 //   - ClearDeletion: UPDATE accounts SET deletion_hash = NULL, deletion_due =
 //     NULL, deletion_claimed_until = NULL WHERE deletion_hash = $1 AND
-//     deletion_due > $2 RETURNING id. No row is [ErrNotFound].
+//     deletion_due > $2 AND deletion_claimed_until IS NULL RETURNING id. A
+//     claimed account is late whatever the clock says, because the job deletes
+//     its data from the claim on. No row is [ErrNotFound].
 //   - ClaimDeletions: UPDATE accounts SET deletion_claimed_until = $3
 //     WHERE id IN (SELECT id FROM accounts WHERE deletion_due <= $1 AND
 //     (deletion_claimed_until IS NULL OR deletion_claimed_until <= $1) ORDER
