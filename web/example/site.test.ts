@@ -45,14 +45,20 @@ function page(path: string): string {
 describe('example site', () => {
   it('prerenders the start page and the three legal pages in both languages', () => {
     expect(built.map((f) => f.path).sort()).toEqual([
+      'de/account/index.html',
       'de/agreement/index.html',
+      'de/cancel-deletion/index.html',
+      'de/confirm-email/index.html',
       'de/contact/index.html',
       'de/hero/index.html',
       'de/imprint/index.html',
       'de/index.html',
       'de/privacy/index.html',
       'de/terms/index.html',
+      'en/account/index.html',
       'en/agreement/index.html',
+      'en/cancel-deletion/index.html',
+      'en/confirm-email/index.html',
       'en/contact/index.html',
       'en/hero/index.html',
       'en/imprint/index.html',
@@ -110,6 +116,25 @@ describe('example site', () => {
     expect(page('de/contact/index.html')).toContain('Nachricht senden')
     expect(page('de/contact/index.html')).toContain('href="/de/privacy"')
     expect(page('en/contact/index.html')).toContain('name="website"')
+  })
+
+  it('prerenders the account view as its loading state, in both languages', () => {
+    expect(page('en/account/index.html')).toContain('Loading the account')
+    expect(page('en/account/index.html')).toContain('aria-busy="true"')
+    expect(page('de/account/index.html')).toContain('Das Konto wird geladen')
+  })
+
+  it('prerenders the two session-less pages, in both languages', () => {
+    const confirm = page('en/confirm-email/index.html')
+    expect(confirm).toContain('Confirm email address</h2>')
+    expect(confirm).toContain('Confirm address')
+    expect(page('de/confirm-email/index.html')).toContain('E-Mail-Adresse bestätigen</h2>')
+    const revoke = page('en/cancel-deletion/index.html')
+    expect(revoke).toContain('Cancel account deletion</h2>')
+    expect(page('de/cancel-deletion/index.html')).toContain('Kontolöschung abbrechen</h2>')
+    // The hint names the demo token, a real page never holds one.
+    expect(confirm).toContain('?token=mail-token')
+    expect(revoke).toContain('?token=revoke-token')
   })
 
   it('prerenders the compact theme switch with icons, in both languages', () => {
