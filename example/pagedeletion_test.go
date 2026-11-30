@@ -17,6 +17,7 @@ import (
 	"github.com/ostendorf-cloud/govue/account/page"
 	"github.com/ostendorf-cloud/govue/api"
 	"github.com/ostendorf-cloud/govue/session"
+	"github.com/ostendorf-cloud/govue/session/devicehttp"
 )
 
 const (
@@ -299,7 +300,9 @@ func TestAccountPageQueuedSessionRefusedWhenEndAllFails(t *testing.T) {
 	a, clock := newPasskeyApp(t, 100)
 
 	// The app's session manager, over stores that cannot end a subject. It is
-	// swapped in before the first session, and every later request reads it.
+	// swapped in before the first session. The chain, the CSRF protector and the
+	// account routes read a.sessions on every request, but the device handlers
+	// keep the manager they were built with, so they are rebuilt below.
 	failing, err := session.New(session.Config{
 		Store:          failingSubjects{session.NewMemoryStore(a.cfg.now, maxSessions)},
 		AllowPlainHTTP: a.cfg.allowPlainHTTP,
@@ -315,6 +318,20 @@ func TestAccountPageQueuedSessionRefusedWhenEndAllFails(t *testing.T) {
 
 	a.sessions = failing
 
+	// Without this the device routes would answer from the old manager and its
+	// healthy stores, and a missing liveOnly would go unseen. Issue is not under
+	// test, so the credential check refuses everything.
+	a.devices, err = devicehttp.NewHandlers(devicehttp.HandlerConfig{
+		Sessions: failing,
+		VerifyCredentials: func(context.Context, devicehttp.Credentials) (string, error) {
+			return "", devicehttp.ErrInvalidCredentials
+		},
+		Now: a.cfg.now,
+	})
+	if err != nil {
+		t.Fatalf("devicehttp.NewHandlers: %v", err)
+	}
+
 	cookie := enrol(t, a, clock, acctLogin, nil, "")
 	if cookie == nil {
 		t.Fatal("the account has no session")
@@ -326,6 +343,19 @@ func TestAccountPageQueuedSessionRefusedWhenEndAllFails(t *testing.T) {
 	}
 
 	device, _, err := a.sessions.IssueDevice(t.Context(), rec.ID, "phone", clock.Now())
+	if err != nil {
+		t.Fatalf("IssueDevice: %v", err)
+	}
+
+	// Sign out ends its token, so the queued case and the live probe each get a
+	// device of their own. Rotate keeps the token: inside the minimum interval a
+	// live device is refused with a 409, which a queued account must not reach.
+	signOutToken, _, err := a.sessions.IssueDevice(t.Context(), rec.ID, "tablet", clock.Now())
+	if err != nil {
+		t.Fatalf("IssueDevice: %v", err)
+	}
+
+	probeToken, _, err := a.sessions.IssueDevice(t.Context(), rec.ID, "watch", clock.Now())
 	if err != nil {
 		t.Fatalf("IssueDevice: %v", err)
 	}
@@ -356,8 +386,16 @@ func TestAccountPageQueuedSessionRefusedWhenEndAllFails(t *testing.T) {
 		{"device revoke", accountCall{
 			method: http.MethodDelete, path: authPrefix + "/devices/unknown", cookie: cookie, token: csrfToken,
 		}, 0},
-		{"device rotate", accountCall{method: http.MethodPost, path: authPrefix + "/token/rotate", authorization: bearer, body: map[string]any{}}, 0},
-		{"device sign out", accountCall{method: http.MethodDelete, path: authPrefix + "/token", authorization: bearer}, 0},
+		{"device rotate", accountCall{
+			method: http.MethodPost, path: authPrefix + "/token/rotate", authorization: bearer, body: map[string]string{"nonce": "queued-nonce"},
+		}, http.StatusConflict},
+		{"device sign out", accountCall{method: http.MethodDelete, path: authPrefix + "/token", authorization: "Bearer " + signOutToken}, http.StatusNoContent},
+	}
+
+	// The live check of a call that ends the session it carries runs on a
+	// device of its own.
+	liveProbes := map[string]accountCall{
+		"device sign out": {method: http.MethodDelete, path: authPrefix + "/token", authorization: "Bearer " + probeToken},
 	}
 
 	for _, c := range calls {
@@ -365,7 +403,12 @@ func TestAccountPageQueuedSessionRefusedWhenEndAllFails(t *testing.T) {
 			continue
 		}
 
-		if w := a.serve(t, c.call); w.Code != c.live {
+		call := c.call
+		if probe, ok := liveProbes[c.name]; ok {
+			call = probe
+		}
+
+		if w := a.serve(t, call); w.Code != c.live {
 			t.Fatalf("%s of a live account = %d %s, want %d", c.name, w.Code, w.Body.String(), c.live)
 		}
 	}

@@ -56,6 +56,71 @@ type faults struct {
 	lookupIgnoresQueue bool
 	// deleteIgnoresQueueAndDue lets DeleteAccount act on any account.
 	deleteIgnoresQueueAndDue bool
+	// clearIgnoresClaim lets ClearDeletion revoke an account a job has claimed.
+	clearIgnoresClaim bool
+	// clearKeepsQueue lets ClearDeletion use the token up and leave the account
+	// queued.
+	clearKeepsQueue bool
+	// endSessionsDoesNothing makes the site's end of the sessions a no-op that
+	// reports success.
+	endSessionsDoesNothing bool
+}
+
+// ledger is what a faultQueue remembers on the side: the accounts it queued by
+// token hash, and the ones a job claimed. The memory queue offers no way to
+// ignore a claim, so a site that ignores it answers from this record.
+type ledger struct {
+	mu      sync.Mutex
+	queued  map[page.TokenHash]ledgerEntry
+	claimed map[string]bool
+}
+
+type ledgerEntry struct {
+	id  string
+	due time.Time
+}
+
+func newLedger() *ledger {
+	return &ledger{queued: map[page.TokenHash]ledgerEntry{}, claimed: map[string]bool{}}
+}
+
+func (l *ledger) queue(hash page.TokenHash, id string, due time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.queued[hash] = ledgerEntry{id: id, due: due}
+}
+
+func (l *ledger) claim(ids []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	for _, id := range ids {
+		l.claimed[id] = true
+	}
+}
+
+func (l *ledger) forget(hash page.TokenHash) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	delete(l.queued, hash)
+}
+
+// claimedBefore returns the account of a hash that is claimed and not yet due
+// at now, and forgets the hash: the token is used up.
+func (l *ledger) claimedBefore(hash page.TokenHash, now time.Time) (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	e, ok := l.queued[hash]
+	if !ok || !l.claimed[e.id] || !now.Before(e.due) {
+		return "", false
+	}
+
+	delete(l.queued, hash)
+
+	return e.id, true
 }
 
 // faultQueue is the deletion queue of a memory site with the faults applied.
@@ -63,11 +128,16 @@ type faults struct {
 type faultQueue struct {
 	*page.MemoryDeletions
 
-	f faults
+	f   faults
+	led *ledger
 }
 
 func (q faultQueue) QueueDeletion(ctx context.Context, id string, hash page.TokenHash, due time.Time) (bool, time.Time, error) {
 	queued, stored, err := q.MemoryDeletions.QueueDeletion(ctx, id, hash, due)
+	if err == nil && queued {
+		q.led.queue(hash, id, stored)
+	}
+
 	if err == nil && q.f.repeatReportsQueued {
 		queued = true
 	}
@@ -81,7 +151,29 @@ func (q faultQueue) ClearDeletion(ctx context.Context, hash page.TokenHash, now 
 		now = time.Time{}
 	}
 
-	return q.MemoryDeletions.ClearDeletion(ctx, hash, now)
+	id, err := q.MemoryDeletions.ClearDeletion(ctx, hash, now)
+
+	switch {
+	case err == nil:
+		q.led.forget(hash)
+
+		if q.f.clearKeepsQueue {
+			// The token is gone and the account stays queued, under a hash
+			// nobody holds.
+			other := hash
+			other[0] ^= 0xff
+
+			if _, _, err := q.MemoryDeletions.QueueDeletion(ctx, id, other, time.Now().Add(time.Hour)); err != nil {
+				return "", err
+			}
+		}
+	case q.f.clearIgnoresClaim && errors.Is(err, page.ErrNotFound):
+		if claimed, ok := q.led.claimedBefore(hash, now); ok {
+			return claimed, nil
+		}
+	}
+
+	return id, err
 }
 
 func (q faultQueue) ClaimDeletions(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]string, error) {
@@ -89,7 +181,12 @@ func (q faultQueue) ClaimDeletions(ctx context.Context, now time.Time, limit int
 		lease = 0
 	}
 
-	return q.MemoryDeletions.ClaimDeletions(ctx, now, limit, lease)
+	ids, err := q.MemoryDeletions.ClaimDeletions(ctx, now, limit, lease)
+	if err == nil {
+		q.led.claim(ids)
+	}
+
+	return ids, err
 }
 
 func (q faultQueue) DeleteAccount(ctx context.Context, id string, now time.Time) error {
@@ -193,7 +290,7 @@ func newFaultySite(t *testing.T, f faults) pagetest.Site {
 	deletions := page.NewMemoryDeletions(nil)
 	site := &memorySite{
 		deletions: deletions,
-		queue:     faultQueue{MemoryDeletions: deletions, f: f},
+		queue:     faultQueue{MemoryDeletions: deletions, f: f, led: newLedger()},
 		faults:    f,
 		accounts:  accounttest.NewMemoryStore(accounttest.MemoryConfig{}),
 		logins:    map[string]string{},
@@ -210,6 +307,10 @@ func newFaultySite(t *testing.T, f faults) pagetest.Site {
 		Hasher: hasher,
 		Issuer: "Example",
 		EndSessions: func(_ context.Context, id string) error {
+			if f.endSessionsDoesNothing {
+				return nil
+			}
+
 			site.mu.Lock()
 			defer site.mu.Unlock()
 
@@ -352,6 +453,9 @@ var brokenSites = []struct {
 	{"the passkey path ignores the queue", faults{passkeyIgnoresQueue: true}, "Delete/QueuesAndBlocksEveryPath"},
 	{"the session lookup ignores the queue", faults{lookupIgnoresQueue: true}, "CurrentIdentity/RefusesAQueuedAccount"},
 	{"DeleteAccount ignores the queue and the due time", faults{deleteIgnoresQueueAndDue: true}, "DeleteAccount/ActsOnlyOnQueuedAndDue"},
+	{"ClearDeletion ignores the claim", faults{clearIgnoresClaim: true}, "ClearDeletion/RefusesAClaimedAccount"},
+	{"ClearDeletion leaves the account queued", faults{clearKeepsQueue: true}, "DeleteRevoke/RestoresEveryPath"},
+	{"a queued account keeps a live session", faults{lookupIgnoresQueue: true, endSessionsDoesNothing: true}, "Delete/RepeatAnswers401"},
 }
 
 // TestRun_faultHelper runs the suite on one broken site, named by the
