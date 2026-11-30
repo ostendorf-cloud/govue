@@ -1,0 +1,294 @@
+// Copyright 2026 Simon Ostendorf
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const (
+	pageOIDCLink = accountPrefix + "/oidc/link"
+	pageInfo     = accountPrefix + "/info"
+
+	linkIssuer = "https://issuer.example.test"
+)
+
+// discoveryOnly is the identity provider of these tests. It serves the
+// discovery document and nothing else, which is all the start of a login and
+// the refusal of a callback need, and it never opens a socket.
+type discoveryOnly struct{}
+
+func (discoveryOnly) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+
+	if r.URL.Path != "/.well-known/openid-configuration" {
+		rec.WriteHeader(http.StatusNotFound)
+	} else {
+		rec.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(rec).Encode(map[string]string{
+			"issuer":                 linkIssuer,
+			"authorization_endpoint": linkIssuer + "/authorize",
+			"token_endpoint":         linkIssuer + "/token",
+			"jwks_uri":               linkIssuer + "/certs",
+		})
+	}
+
+	resp := rec.Result()
+	resp.Request = r
+
+	return resp, nil
+}
+
+// browserCall is a request with any number of cookies, as a browser sends it.
+func browserCall(t *testing.T, a *app, method, target, token string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+
+	var body *strings.Reader
+	if method == http.MethodPost {
+		body = strings.NewReader("{}")
+	} else {
+		body = strings.NewReader("")
+	}
+
+	r := httptest.NewRequestWithContext(t.Context(), method, target, body)
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	if method == http.MethodPost {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		r.Header.Set("X-CSRF-Token", token)
+	}
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
+
+	w := httptest.NewRecorder()
+	a.handler().ServeHTTP(w, r)
+
+	return w
+}
+
+// loginCookieOf returns the live login cookie an answer set, or nil.
+func loginCookieOf(a *app, w *httptest.ResponseRecorder) *http.Cookie {
+	var last *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == a.loginCodec.LoginCookieName() {
+			last = c
+		}
+	}
+	if last == nil || last.Value == "" {
+		return nil
+	}
+
+	return last
+}
+
+func TestMemoryLinks(t *testing.T) {
+	t.Parallel()
+
+	links := newMemoryLinks()
+
+	linked, err := links.Link(t.Context(), "acct-1", linkIssuer, "subject-1")
+	if err != nil || !linked {
+		t.Fatalf("first link = %t, %v, want true", linked, err)
+	}
+
+	if linked, _ := links.Link(t.Context(), "acct-1", linkIssuer, "subject-1"); !linked {
+		t.Error("the same identity on the same account again = false, want true")
+	}
+
+	if linked, _ := links.Link(t.Context(), "acct-2", linkIssuer, "subject-1"); linked {
+		t.Error("an identity held by another account = true, want false")
+	}
+
+	if linked, _ := links.Link(t.Context(), "acct-2", "https://other.example.test", "subject-1"); !linked {
+		t.Error("the same subject under another issuer = false, want true: the identity is the pair")
+	}
+
+	if got, _ := links.Linked(t.Context(), "acct-1"); !got {
+		t.Error("Linked of a linked account = false")
+	}
+
+	if got, _ := links.Linked(t.Context(), "acct-3"); got {
+		t.Error("Linked of an account without a link = true")
+	}
+}
+
+func TestAccountPageOIDCLinkStartOverHTTP(t *testing.T) {
+	t.Parallel()
+	a, clock := newAccountApp(t, true, 100)
+
+	cookie := enrol(t, a, clock, acctLogin, nil, "")
+	if cookie == nil {
+		t.Fatal("the account has no session")
+	}
+
+	t.Run("a signed in account gets the provider address", func(t *testing.T) {
+		t.Parallel()
+
+		w := browserCall(t, a, http.MethodPost, pageOIDCLink, tokenOf(t, a, cookie), cookie)
+		if w.Code != http.StatusOK {
+			t.Fatalf("start = %d %s, want 200", w.Code, w.Body.String())
+		}
+
+		var got struct {
+			Redirect string `json:"redirect"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatalf("body %q: %v", w.Body.String(), err)
+		}
+		if !strings.HasPrefix(got.Redirect, linkIssuer+"/authorize?") {
+			t.Errorf("redirect = %q, want the authorize address of the provider", got.Redirect)
+		}
+		if loginCookieOf(a, w) == nil {
+			t.Error("start set no login cookie")
+		}
+	})
+
+	t.Run("without a session", func(t *testing.T) {
+		t.Parallel()
+
+		w := browserCall(t, a, http.MethodPost, pageOIDCLink, "")
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("start without a session = %d, want 401", w.Code)
+		}
+		if loginCookieOf(a, w) != nil {
+			t.Error("a refused start set a login cookie")
+		}
+	})
+
+	t.Run("without a CSRF token", func(t *testing.T) {
+		t.Parallel()
+
+		if w := browserCall(t, a, http.MethodPost, pageOIDCLink, "", cookie); w.Code != http.StatusForbidden {
+			t.Errorf("start without a CSRF token = %d, want 403", w.Code)
+		}
+	})
+
+	t.Run("a bearer client", func(t *testing.T) {
+		t.Parallel()
+
+		w := a.serve(t, accountCall{
+			method: http.MethodPost, path: pageOIDCLink, body: map[string]string{},
+			authorization: "Bearer fake-device-token-1",
+		})
+		if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
+			t.Errorf("start by a bearer client = %d, want 401 or 403", w.Code)
+		}
+		if loginCookieOf(a, w) != nil {
+			t.Error("a bearer client got a login cookie")
+		}
+	})
+}
+
+// The callback is one route for both flows. The login cookie decides: a login
+// started by the account page goes to the link handlers and ends on the
+// landing page, any other goes to the sign in as before.
+func TestLoginCallbackChoosesByTheLoginCookie(t *testing.T) {
+	t.Parallel()
+	a, clock := newAccountApp(t, true, 100)
+
+	cookie := enrol(t, a, clock, acctLogin, nil, "")
+	if cookie == nil {
+		t.Fatal("the account has no session")
+	}
+
+	t.Run("a link login ends on the landing page", func(t *testing.T) {
+		t.Parallel()
+
+		start := browserCall(t, a, http.MethodPost, pageOIDCLink, tokenOf(t, a, cookie), cookie)
+		login := loginCookieOf(a, start)
+		if login == nil {
+			t.Fatalf("start = %d %s, want a login cookie", start.Code, start.Body.String())
+		}
+
+		// The provider refuses: no state, no code, an error.
+		w := browserCall(t, a, http.MethodGet, "/login/callback?error=access_denied", "", cookie, login)
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/account?link=failed" {
+			t.Errorf("callback = %d to %q, want 303 to /account?link=failed", w.Code, w.Header().Get("Location"))
+		}
+	})
+
+	t.Run("a sign in login keeps the sign in", func(t *testing.T) {
+		t.Parallel()
+
+		start := browserCall(t, a, http.MethodGet, "/login", "")
+		login := loginCookieOf(a, start)
+		if login == nil {
+			t.Fatalf("login = %d, want a login cookie", start.Code)
+		}
+
+		w := browserCall(t, a, http.MethodGet, "/login/callback?error=access_denied", "", login)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("callback = %d %s, want the 401 of the sign in", w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Header().Get("Location"), "link=") {
+			t.Errorf("a sign in callback redirected to %q", w.Header().Get("Location"))
+		}
+	})
+
+	t.Run("without a login cookie", func(t *testing.T) {
+		t.Parallel()
+
+		w := browserCall(t, a, http.MethodGet, "/login/callback?error=access_denied", "")
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("callback without a cookie = %d, want 401", w.Code)
+		}
+	})
+}
+
+func TestAccountPageInfoReportsTheLink(t *testing.T) {
+	t.Parallel()
+	a, clock := newAccountApp(t, true, 100)
+
+	cookie := enrol(t, a, clock, acctLogin, nil, "")
+	if cookie == nil {
+		t.Fatal("the account has no session")
+	}
+
+	read := func() (enabled, linked bool) {
+		w := browserCall(t, a, http.MethodGet, pageInfo, "", cookie)
+		if w.Code != http.StatusOK {
+			t.Fatalf("info = %d %s, want 200", w.Code, w.Body.String())
+		}
+
+		var got struct {
+			OIDC struct {
+				Enabled bool `json:"enabled"`
+				Linked  bool `json:"linked"`
+			} `json:"oidc"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatalf("body %q: %v", w.Body.String(), err)
+		}
+
+		return got.OIDC.Enabled, got.OIDC.Linked
+	}
+
+	if enabled, linked := read(); !enabled || linked {
+		t.Errorf("info before a link = enabled %t, linked %t, want true and false", enabled, linked)
+	}
+
+	s, ok, err := a.sessions.Read(t.Context(), func() *http.Request {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+		r.AddCookie(cookie)
+
+		return r
+	}())
+	if err != nil || !ok {
+		t.Fatalf("read session: %v, found %t", err, ok)
+	}
+
+	if linked, err := a.pageLinks.Link(t.Context(), s.Subject, linkIssuer, "subject-1"); err != nil || !linked {
+		t.Fatalf("Link = %t, %v, want true", linked, err)
+	}
+
+	if enabled, linked := read(); !enabled || !linked {
+		t.Errorf("info after a link = enabled %t, linked %t, want true and true", enabled, linked)
+	}
+}

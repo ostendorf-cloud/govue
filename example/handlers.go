@@ -156,13 +156,13 @@ func (a *app) loginStart(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// loginCallback finishes the login the provider redirected back from: the
+// signInCallback finishes the sign in the provider redirected back from: the
 // cookie loginStart set is decoded and cleared first, so a replay of this
 // URL finds nothing to act on, the state is checked against it, and the
 // code is exchanged for the verified identity. The codec neither reads nor
 // clears the login cookie of a bearer request, so such a request never
 // finishes a browser's login.
-func (a *app) loginCallback(w http.ResponseWriter, r *http.Request) error {
+func (a *app) signInCallback(w http.ResponseWriter, r *http.Request) error {
 	var login oidc.Login
 	if err := a.loginCodec.ReadLoginCookie(w, r, &login); err != nil {
 		return api.Unauthenticated("login expired, please try again")

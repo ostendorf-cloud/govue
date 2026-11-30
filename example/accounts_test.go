@@ -48,6 +48,8 @@ func newLoggedAccountApp(t *testing.T, signup bool, authBurst int, w io.Writer) 
 	}
 	clock := &testClock{now: time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)}
 	cfg.now = clock.Now
+	// The identity provider answers its discovery document and nothing else.
+	cfg.oidcHTTP = &http.Client{Transport: discoveryOnly{}}
 
 	a, err := newApp(cfg, logging.New(w, cfg.logLevel))
 	if err != nil {

@@ -72,6 +72,8 @@ type app struct {
 	// the password change and the account page both hold. See buildAccounts.
 	accountLimiter *ratelimit.Limiter
 	accountPage    *page.Handlers
+	// pageLinks are the linked identities of the account page, in memory.
+	pageLinks *memoryLinks
 	// pageSender and pagePending are the mail change's fake sender and pending
 	// store, and pageConfirmCORS the CORS handler of its confirm route, which
 	// sits outside the session chain. See buildAccountPage.
@@ -284,6 +286,7 @@ func newApp(cfg config, logger *slog.Logger) (*app, error) {
 		ClientID:     cfg.oidcClientID,
 		ClientSecret: cfg.oidcClientSecret,
 		RedirectURL:  cfg.oidcRedirectURL,
+		HTTPClient:   cfg.oidcHTTP,
 	})
 	fail(err)
 	a.oidc = provider

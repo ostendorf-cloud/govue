@@ -118,6 +118,11 @@ type config struct {
 	// umamiHTTP posts the views to Umami. It is not read from the
 	// environment. Nil is the default client, and tests replace it.
 	umamiHTTP *http.Client
+
+	// oidcHTTP talks to the identity provider. It is not read from the
+	// environment. Nil is the default client of the oidc package, and tests
+	// replace it.
+	oidcHTTP *http.Client
 }
 
 // loadConfig reads every setting through envconf, so a misconfigured
