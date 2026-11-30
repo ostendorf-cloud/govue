@@ -111,19 +111,22 @@ describe('GovueOidcLink', () => {
     expect(server.requests[0].url).toBe('/api/v1/profile/idp')
   })
 
-  it.each(['javascript:alert(1)', 'data:text/html,x', '/relative', ''])(
-    'refuses the redirect %j and shows the generic text',
-    async (redirect) => {
-      const user = userEvent.setup()
-      const { navigate } = setup({ server: new FakeAccountServer({ redirect }) })
+  it.each([
+    'javascript:alert(1)',
+    'data:text/html,x',
+    '/relative',
+    'http://idp.example.test/authorize',
+    '',
+  ])('refuses the redirect %j and shows the generic text', async (redirect) => {
+    const user = userEvent.setup()
+    const { navigate } = setup({ server: new FakeAccountServer({ redirect }) })
 
-      await user.click(screen.getByRole('button', LINK))
+    await user.click(screen.getByRole('button', LINK))
 
-      expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong.')
-      expect(navigate).not.toHaveBeenCalled()
-      expect(screen.getByRole('button', LINK)).not.toHaveAttribute('aria-busy', 'true')
-    },
-  )
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong.')
+    expect(navigate).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', LINK)).not.toHaveAttribute('aria-busy', 'true')
+  })
 
   it('shows a catalogue text when the request fails, and the same button retries', async () => {
     const user = userEvent.setup()

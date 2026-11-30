@@ -171,7 +171,7 @@ export function formatDue(due: string, locale: string): string | undefined {
 
 /**
  * providerUrl accepts the redirect of `POST oidc/link` only when it is an
- * absolute http or https address. Anything else, a `javascript:` URL
+ * absolute https address. Anything else, a plain http or a `javascript:` URL
  * included, is never navigated to.
  */
 export function providerUrl(value: unknown): string | undefined {
@@ -180,7 +180,7 @@ export function providerUrl(value: unknown): string | undefined {
   }
   try {
     const url = new URL(value)
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined
+    return url.protocol === 'https:' ? url.href : undefined
   } catch {
     return undefined
   }

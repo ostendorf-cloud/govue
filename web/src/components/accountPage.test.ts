@@ -200,11 +200,12 @@ describe('formatDue', () => {
 })
 
 describe('providerUrl', () => {
-  it('accepts an absolute http or https address and nothing else', () => {
+  it('accepts an absolute https address and nothing else', () => {
     expect(providerUrl('https://idp.example.test/authorize?state=a')).toBe(
       'https://idp.example.test/authorize?state=a',
     )
-    expect(providerUrl('http://localhost:9000/x')).toBe('http://localhost:9000/x')
+    expect(providerUrl('http://idp.example.test/authorize')).toBeUndefined()
+    expect(providerUrl('http://localhost:9000/x')).toBeUndefined()
     expect(providerUrl('javascript:alert(1)')).toBeUndefined()
     expect(providerUrl('data:text/html,hi')).toBeUndefined()
     expect(providerUrl('/relative')).toBeUndefined()
