@@ -49,6 +49,8 @@
 //     clock of the caller says, so a revoke never races the job
 //   - [page.Config.CurrentIdentity] refuses the session of an account queued
 //     through [page.Store.QueueDeletion] alone, as when ending the sessions fails
+//   - [page.Store.DeleteAccount] answers [page.ErrNotFound] for a live, a revoked
+//     and a not yet due account, and removes a queued and due one once
 //
 // The deletion subtests are skipped for a config without
 // [page.Config.DeleteData], since the deletion is off there. The store checks
@@ -149,6 +151,7 @@ func Run(t *testing.T, h Harness) {
 		{"ClaimDeletions/HidesUntilTheLeaseEnds", checkClaimLease},
 		{"ClearDeletion/RefusesAClaimedAccount", checkClearAfterClaim},
 		{"CurrentIdentity/RefusesAQueuedAccount", checkSessionLookup},
+		{"DeleteAccount/ActsOnlyOnQueuedAndDue", checkDeleteAccount},
 	}
 
 	for _, c := range checks {
@@ -715,4 +718,53 @@ func checkSessionLookup(t *testing.T, s Site) {
 	if !r.sessionLive(session) {
 		t.Error("the session is still refused after the queue was cleared")
 	}
+}
+
+// DeleteAccount acts once, on an account that is queued and due.
+func checkDeleteAccount(t *testing.T, s Site) {
+	ctx := t.Context()
+	store := s.Config.Store
+	due := time.Now().Add(time.Hour)
+
+	wantNotFound := func(what, id string, now time.Time) {
+		t.Helper()
+
+		if err := store.DeleteAccount(ctx, id, now); !errors.Is(err, page.ErrNotFound) {
+			t.Errorf("DeleteAccount of %s = %v, want ErrNotFound", what, err)
+		}
+	}
+
+	queue := func() (id string, hash page.TokenHash) {
+		t.Helper()
+
+		id, hash = s.NewAccount(t).Identity.ID, freshHash(t)
+		if ok, _, err := store.QueueDeletion(ctx, id, hash, due); err != nil || !ok {
+			t.Fatalf("QueueDeletion = %v %v, want queued", ok, err)
+		}
+
+		return id, hash
+	}
+
+	live := s.NewAccount(t).Identity.ID
+	wantNotFound("a live account", live, due.Add(time.Hour))
+
+	// Not yet due: nothing happens, and the account is still queued.
+	early, earlyHash := queue()
+	wantNotFound("an account that is not due", early, due.Add(-time.Second))
+
+	if got, err := store.ClearDeletion(ctx, earlyHash, due.Add(-time.Minute)); err != nil || got != early {
+		t.Errorf("ClearDeletion after a refused DeleteAccount = %q %v, want the account", got, err)
+	}
+
+	// Revoked: the account is live again, however late the call.
+	wantNotFound("a revoked account", early, due.Add(time.Hour))
+
+	// Due: the account goes once.
+	late, _ := queue()
+
+	if err := store.DeleteAccount(ctx, late, due); err != nil {
+		t.Errorf("DeleteAccount of a due account = %v, want nil", err)
+	}
+
+	wantNotFound("an account that was deleted", late, due.Add(time.Hour))
 }
