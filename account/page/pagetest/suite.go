@@ -47,6 +47,8 @@
 //     and [page.Store.ClaimDeletions] hides an account until its lease ends
 //   - [page.Store.ClearDeletion] also refuses a claimed account, whatever the
 //     clock of the caller says, so a revoke never races the job
+//   - [page.Config.CurrentIdentity] refuses the session of an account queued
+//     through [page.Store.QueueDeletion] alone, as when ending the sessions fails
 //
 // The deletion subtests are skipped for a config without
 // [page.Config.DeleteData], since the deletion is off there. The store checks
@@ -146,6 +148,7 @@ func Run(t *testing.T, h Harness) {
 		{"ClearDeletion/RefusesUnknownUsedAndLate", checkClearRefusals},
 		{"ClaimDeletions/HidesUntilTheLeaseEnds", checkClaimLease},
 		{"ClearDeletion/RefusesAClaimedAccount", checkClearAfterClaim},
+		{"CurrentIdentity/RefusesAQueuedAccount", checkSessionLookup},
 	}
 
 	for _, c := range checks {
@@ -677,5 +680,39 @@ func checkClearAfterClaim(t *testing.T, s Site) {
 	// account is not due yet.
 	if got, err := store.ClearDeletion(ctx, hash, due.Add(-time.Minute)); !errors.Is(err, page.ErrNotFound) {
 		t.Errorf("ClearDeletion of a claimed account before its due time = %q %v, want ErrNotFound", got, err)
+	}
+}
+
+// The session lookup refuses a queued account on its own account, without
+// Handlers.Delete having ended the session: the end of the sessions can fail.
+func checkSessionLookup(t *testing.T, s Site) {
+	needDeletion(t, s)
+
+	ctx := t.Context()
+	r := newRun(t, s)
+	acc := s.NewAccount(t)
+	session := s.SessionRequest(t, acc.Identity)
+
+	if !r.sessionLive(session) {
+		t.Fatal("the session request of a live account is refused by Config.CurrentIdentity")
+	}
+
+	hash := freshHash(t)
+
+	if ok, _, err := s.Config.Store.QueueDeletion(ctx, acc.Identity.ID, hash, time.Now().Add(time.Hour)); err != nil || !ok {
+		t.Fatalf("QueueDeletion = %v %v, want queued", ok, err)
+	}
+
+	if r.sessionLive(session) {
+		t.Error("a session of a queued account is accepted while its sessions were not ended")
+	}
+
+	// The refusal follows the queue: without it the session works again.
+	if got, err := s.Config.Store.ClearDeletion(ctx, hash, time.Now()); err != nil || got != acc.Identity.ID {
+		t.Fatalf("ClearDeletion = %q %v, want the account", got, err)
+	}
+
+	if !r.sessionLive(session) {
+		t.Error("the session is still refused after the queue was cleared")
 	}
 }
