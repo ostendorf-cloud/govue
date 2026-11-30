@@ -614,13 +614,16 @@ with a `csrfToken`, asks `GET /account/info` once, shows a skeleton while it wai
 
 - Every component works alone with a `client` and a `path` override. `enabled` false hides it.
 - An account without a password gets one short text instead of the password, email and
-  deletion forms. The provider section stays.
+  deletion forms. The provider section stays. The text names a provider only when `oidc.enabled`
+  is on.
 - `GovueEmailConfirm` and `GovueDeleteRevoke` need no session. They read the token from the
   address, remove it with `history.replaceState`, keep it in memory only and post after a
-  click. A failed request retries with the same button.
+  click. A failed request retries with the same button. After a 5xx the mail confirm drops the
+  token and asks for a new link, since the server took it.
 - `GovueDeleteForm` names the consequence and the period in a confirmation dialog.
   `graceDays` has to equal the server's `Config.DeleteGrace`.
-- `GovueOidcLink` shows the outcome of `?link=done` and `?link=failed`.
+- `GovueOidcLink` shows the outcome of `?link=done` and `?link=failed`. It follows an absolute
+  `https:` redirect only.
 - Every error shows a catalogue text under `govue.account`, never the server message. A 429
   names the wait from `Retry-After`.
 - The `security` slot of the view is left for passkeys and the authenticator app.
