@@ -177,6 +177,12 @@ func (a *app) signInCallback(w http.ResponseWriter, r *http.Request) error {
 		return api.Unauthenticated("login could not be completed, please try again")
 	}
 
+	// An account that waits for its removal gets no session on this path
+	// either. The answer is the one of a failed exchange.
+	if a.accountStore.queued(identity.Subject) {
+		return api.Unauthenticated("login could not be completed, please try again")
+	}
+
 	if _, err := a.sessions.Start(r.Context(), w, session.Session{
 		Subject:  identity.Subject,
 		Username: identity.Username,

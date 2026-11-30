@@ -19,13 +19,19 @@ import (
 	"github.com/ostendorf-cloud/govue/middleware"
 )
 
-// errPageStore is what the example's page store answers for the deletion. The
-// routes that call those methods are not mounted here, so nothing reaches them.
-var errPageStore = errors.New("example: the account page store has no deletion tables")
+// errQueuedAccount is what a sign in of an account with a queued deletion
+// answers inside the example. No path reaches a session for such an account.
+var errQueuedAccount = errors.New("example: the account is queued for deletion")
 
-// pageConfirmPath is the page of the Vue app that takes the token of a mail
-// change link and posts it to the confirm route.
-const pageConfirmPath = "/account/confirm-email"
+const (
+	// pageConfirmPath is the page of the Vue app that takes the token of a mail
+	// change link and posts it to the confirm route.
+	pageConfirmPath = "/account/confirm-email"
+
+	// pageRevokePath is the page of the Vue app that takes the token of a
+	// deletion notice and posts it to the revoke route.
+	pageRevokePath = "/account/revoke-deletion"
+)
 
 // closeWait is how long close waits for the mails that were answered with a 202
 // and have not left yet.
@@ -39,7 +45,12 @@ const closeWait = 5 * time.Second
 type renamedLogins struct {
 	*accounttest.MemoryStore
 
-	mu      sync.Mutex
+	mu sync.Mutex
+
+	// deletions is the queue of accounts that wait for their removal. Every
+	// way in refuses such an account, see FindByLogin and currentIdentity.
+	deletions *page.MemoryDeletions
+
 	byLogin map[string]string // current login to account id
 	login   map[string]string // account id to current login
 	origin  map[string]string // account id to the alias the inner store holds
@@ -49,13 +60,33 @@ type renamedLogins struct {
 var _ account.Store = (*renamedLogins)(nil)
 
 func newRenamedLogins(inner *accounttest.MemoryStore) *renamedLogins {
-	return &renamedLogins{
+	s := &renamedLogins{
 		MemoryStore: inner,
 		byLogin:     map[string]string{},
 		login:       map[string]string{},
 		origin:      map[string]string{},
 	}
+	s.deletions = page.NewMemoryDeletions(s.remove)
+
+	return s
 }
+
+// remove gives up the account: its login is free again. The deletion queue
+// calls it once, when the job removes the account. A product runs a DELETE
+// over its own accounts table.
+func (s *renamedLogins) remove(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	delete(s.byLogin, s.login[id])
+	delete(s.login, id)
+	delete(s.origin, id)
+
+	return nil
+}
+
+// queued reports whether the account waits for its removal.
+func (s *renamedLogins) queued(id string) bool { return s.deletions.Queued(id) }
 
 // Create implements [account.Store].
 func (s *renamedLogins) Create(ctx context.Context, rec account.Record) (account.Record, error) {
@@ -94,7 +125,9 @@ func (s *renamedLogins) FindByLogin(ctx context.Context, login string) (account.
 	origin := s.origin[id]
 	s.mu.Unlock()
 
-	if !ok {
+	// A queued account cannot sign in: the password path finds nothing, the
+	// same answer as for an unknown login.
+	if !ok || s.queued(id) {
 		return account.Record{}, account.ErrNotFound
 	}
 
@@ -125,7 +158,9 @@ func (s *renamedLogins) setLogin(id, oldLogin, newLogin string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.login[id] != oldLogin {
+	// A queued account keeps its login: the revoke needs it, and the job
+	// removes it.
+	if s.login[id] != oldLogin || s.queued(id) {
 		return page.ErrConflict
 	}
 	if _, taken := s.byLogin[newLogin]; taken {
@@ -140,10 +175,12 @@ func (s *renamedLogins) setLogin(id, oldLogin, newLogin string) error {
 }
 
 // pageStore is a [page.Store]. The login half works over [renamedLogins]. The
-// deletion half has no tables behind it, because the deletion is not mounted
-// here. A product writes an adapter over its own accounts table, see the
-// package doc of account/page for the schema.
+// deletion half is the in memory queue of the package, which [renamedLogins]
+// holds next to its accounts. A product writes an adapter over its own
+// accounts table, see the package doc of account/page for the schema.
 type pageStore struct {
+	*page.MemoryDeletions
+
 	logins *renamedLogins
 }
 
@@ -154,20 +191,6 @@ func (s pageStore) LoginTaken(_ context.Context, login string) (bool, error) {
 func (s pageStore) SetLogin(_ context.Context, id, oldLogin, newLogin string) error {
 	return s.logins.setLogin(id, oldLogin, newLogin)
 }
-
-func (pageStore) QueueDeletion(context.Context, string, page.TokenHash, time.Time) (bool, time.Time, error) {
-	return false, time.Time{}, errPageStore
-}
-
-func (pageStore) ClearDeletion(context.Context, page.TokenHash, time.Time) (string, error) {
-	return "", errPageStore
-}
-
-func (pageStore) ClaimDeletions(context.Context, time.Time, int, time.Duration) ([]string, error) {
-	return nil, errPageStore
-}
-
-func (pageStore) DeleteAccount(context.Context, string, time.Time) error { return errPageStore }
 
 // pageTexts are the example's mails. They are placeholders like its legal
 // pages: a site writes its own, in its own words and languages. The notice
@@ -184,6 +207,14 @@ func pageTexts() page.Texts {
 			return mail.Message{
 				Subject: "Somebody used this address",
 				Body:    "An account asked to change its login to this address, but it is already taken.\n",
+			}
+		},
+		Deletion: func(_, link string, due time.Time) mail.Message {
+			return mail.Message{
+				Subject: "Your account will be deleted",
+				Body: fmt.Sprintf("The account is deleted on %s.\nOpen this link before then to keep it:\n\n%s\n"+
+					"If you did not ask for this, open the link and change your password.\n",
+					due.UTC().Format(time.RFC3339), link),
 			}
 		},
 		Notice: func(_, newLogin string, at time.Time) mail.Message {
@@ -206,6 +237,25 @@ func (a *app) pageConfirmURL() string {
 	return scheme + "://" + a.cfg.siteHost + pageConfirmPath
 }
 
+// pageRevokeURL is the absolute address of the revoke page in the deletion
+// notice.
+func (a *app) pageRevokeURL() string {
+	scheme := "https"
+	if a.cfg.allowPlainHTTP {
+		scheme = "http"
+	}
+
+	return scheme + "://" + a.cfg.siteHost + pageRevokePath
+}
+
+// deleteAccountData is the site's removal of its own data of an account, and
+// the one thing the deletion job calls before the account itself. The example
+// holds no data besides its sessions, so it ends them. It must tolerate a
+// repeat: the job can run twice over the same account.
+func (a *app) deleteAccountData(ctx context.Context, accountID string) error {
+	return a.sessions.EndAll(ctx, accountID)
+}
+
 // buildAccountPage wires the account page over the same service as the account
 // handlers. It takes the one limiter value that ChangePassword was built with,
 // so a wrong password on the password route or on the mail change spends the
@@ -217,7 +267,7 @@ func (a *app) buildAccountPage(service *account.Service, logins *renamedLogins) 
 
 	handlers, err := page.New(page.Config{
 		Accounts:        service,
-		Store:           pageStore{logins: logins},
+		Store:           pageStore{MemoryDeletions: logins.deletions, logins: logins},
 		CurrentIdentity: a.currentIdentity,
 		AccountLimiter:  a.accountLimiter,
 		Logger:          a.logger,
@@ -245,6 +295,13 @@ func (a *app) buildAccountPage(service *account.Service, logins *renamedLogins) 
 		Pending:    a.pagePending,
 		ConfirmURL: a.pageConfirmURL(),
 		Texts:      pageTexts(),
+
+		// The deletion with a grace period of seven days. The revoke link goes
+		// to a page of the web app. The job that removes the accounts is
+		// page.RunDeletions, run by a CronJob of the site, see the README.
+		DeleteData: a.deleteAccountData,
+		RevokeURL:  a.pageRevokeURL(),
+
 		// The session carries the old login, and the passkey store the account's
 		// login too. A changed login ends every session of the account, so the
 		// next sign in carries the new one. A failure is logged and does not
@@ -289,7 +346,7 @@ func (a *app) buildPageConfirmCORS() error {
 // account. The mail change checks the current password, so it takes the
 // stricter chain of those routes.
 //
-// The confirm route sits outside both chains. The link in the mail is often
+// The confirm and the revoke route sit outside both chains. The link in the mail is often
 // opened on another device, where no session and no CSRF token exist, and the
 // session middleware would answer a stray Authorization header with 401. The
 // handler checks the origin itself, and the general rate limit stays in front.
@@ -299,6 +356,10 @@ func (a *app) mountAccountPage(mux *http.ServeMux, route, checked func(http.Hand
 	// The link start checks no password, so the general chain is enough. The
 	// finish is the shared GET /login/callback, see loginCallback.
 	mux.Handle("POST "+accountPrefix+"/oidc/link", route(a.accountPage.OIDCLink()))
+	// The deletion checks the current password, so it takes the stricter chain.
+	// A repeat of the request answers 401, because the queued account has no
+	// session any more.
+	mux.Handle("POST "+accountPrefix+"/delete", checked(a.accountPage.Delete()))
 
 	// CORS first, as on the contact routes: a cross origin page must be allowed
 	// to read the answer, and a preflight needs a pattern of its own or it falls
@@ -311,4 +372,10 @@ func (a *app) mountAccountPage(mux *http.ServeMux, route, checked func(http.Hand
 	})
 	mux.Handle("OPTIONS "+accountPrefix+"/email/confirm", confirm(notAllowed))
 	mux.Handle("POST "+accountPrefix+"/email/confirm", confirm(a.accountPage.EmailConfirm()))
+
+	// The revoke link opens on any device like the confirm link, so it sits
+	// outside both chains as well, behind the same CORS handler and the
+	// general limit.
+	mux.Handle("OPTIONS "+accountPrefix+"/delete/revoke", confirm(notAllowed))
+	mux.Handle("POST "+accountPrefix+"/delete/revoke", confirm(a.accountPage.DeleteRevoke()))
 }

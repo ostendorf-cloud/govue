@@ -115,6 +115,12 @@ func (a *app) currentIdentity(r *http.Request) (account.Identity, bool, error) {
 	if !ok {
 		return account.Identity{}, false, nil
 	}
+	// A queued account has no session: the deletion ended them, and a stray
+	// one answers like none.
+	if a.accountStore.queued(s.Subject) {
+		return account.Identity{}, false, nil
+	}
+
 	return account.Identity{ID: s.Subject, Login: s.Username}, true, nil
 }
 
@@ -122,6 +128,12 @@ func (a *app) currentIdentity(r *http.Request) (account.Identity, bool, error) {
 // handlers and the passkey handlers share it, so a password and TOTP login and
 // a passkey login start the same session.
 func (a *app) startSession(ctx context.Context, w http.ResponseWriter, r *http.Request, id account.Identity) error {
+	// The one place every sign in meets: a queued account gets no session, on
+	// the passkey path either.
+	if a.accountStore.queued(id.ID) {
+		return errQueuedAccount
+	}
+
 	// A login does not end the session the request already carries, so
 	// logging in as B while logged in as A would leave A alive. A request the
 	// session layer classifies as bearer is left alone: it gets no cookie
