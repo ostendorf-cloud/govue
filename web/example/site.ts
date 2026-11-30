@@ -16,7 +16,10 @@ import { legalRouteDefs, legalRoutes, type LegalPages } from '../src/i18n/legal'
 import { createGovueI18n } from '../src/i18n/plugin'
 import type { LocalizedRoute, RouteDef } from '../src/i18n/routes'
 import { localizedFiles, type PrerenderFile } from '../src/localizedFiles'
+import AccountPage from './AccountPage.vue'
 import ContactPage from './ContactPage.vue'
+import DeleteRevokePage from './DeleteRevokePage.vue'
+import EmailConfirmPage from './EmailConfirmPage.vue'
 import HeroPage from './HeroPage.vue'
 import HomePage from './HomePage.vue'
 import PlaceholderAgreementPage from './PlaceholderAgreementPage.vue'
@@ -39,6 +42,11 @@ export const routes: RouteDef[] = [
   { path: '/', public: true },
   { path: '/contact', public: true },
   { path: '/hero', public: true },
+  // The account pages are public here only so that the example prerenders them.
+  // A real site keeps the account view behind its session.
+  { path: '/account', public: true },
+  { path: '/confirm-email', public: true },
+  { path: '/cancel-deletion', public: true },
   ...legalRouteDefs(pages),
 ]
 
@@ -51,6 +59,15 @@ function componentFor(variant: LocalizedRoute): Component {
   }
   if (variant.source === '/hero') {
     return HeroPage
+  }
+  if (variant.source === '/account') {
+    return AccountPage
+  }
+  if (variant.source === '/confirm-email') {
+    return EmailConfirmPage
+  }
+  if (variant.source === '/cancel-deletion') {
+    return DeleteRevokePage
   }
   return records.find((record) => record.path === variant.path)?.component ?? HomePage
 }

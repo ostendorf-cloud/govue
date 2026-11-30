@@ -40,7 +40,17 @@ export { createMemoryTokenStorage } from './api/tokenStorage'
 export type { TokenStorage } from './api/tokenStorage'
 export { ApiError, ErrorCode, isApiError } from './api/errors'
 export type { ApiErrorPayload, ErrorCodeValue } from './api/errors'
-export type { Enrolment, LoginResult, Passkey, SignupResult } from './api/account'
+export type {
+  AccountInfo,
+  DeleteResult,
+  Enrolment,
+  LoginResult,
+  OidcLinkResult,
+  PasswordChangeResult,
+  Passkey,
+  RevokeResult,
+  SignupResult,
+} from './api/account'
 
 export {
   isBearerClient,
@@ -118,6 +128,8 @@ export type { LegalLink, LegalPage, LegalPages, LegalRouteRecord } from './i18n/
 export { LANGUAGE_STORAGE_KEY } from './i18n/languageStorage'
 export type { LanguageStorageOption } from './i18n/languageStorage'
 
+export { default as GovueAccountView } from './components/GovueAccountView.vue'
+export { ACCOUNT_PAGE_CODES } from './components/accountPage'
 export { default as GovueAgreementPage } from './components/GovueAgreementPage.vue'
 export type {
   AgreementNote,
@@ -138,7 +150,11 @@ export {
   CONTACT_REFUSAL_CODES,
 } from './components/contactForm'
 export { default as GovueConfirmDialog } from './components/GovueConfirmDialog.vue'
+export { default as GovueDeleteForm } from './components/GovueDeleteForm.vue'
+export { default as GovueDeleteRevoke } from './components/GovueDeleteRevoke.vue'
 export { default as GovueDialog } from './components/GovueDialog.vue'
+export { default as GovueEmailConfirm } from './components/GovueEmailConfirm.vue'
+export { default as GovueEmailForm } from './components/GovueEmailForm.vue'
 export { default as GovueEmptyState } from './components/GovueEmptyState.vue'
 export { default as GovueErrorState } from './components/GovueErrorState.vue'
 export { default as GovueField } from './components/GovueField.vue'
@@ -154,7 +170,9 @@ export { default as GovueLegalPage } from './components/GovueLegalPage.vue'
 export { default as GovueLoginForm } from './components/GovueLoginForm.vue'
 export { default as GovueNav } from './components/GovueNav.vue'
 export type { NavItem } from './components/GovueNav.vue'
+export { default as GovueOidcLink } from './components/GovueOidcLink.vue'
 export { default as GovuePasskeyButton } from './components/GovuePasskeyButton.vue'
+export { default as GovuePasswordForm } from './components/GovuePasswordForm.vue'
 export { default as GovuePage } from './components/GovuePage.vue'
 export type { PageWidth } from './components/GovuePage.vue'
 export { default as GovueSelect } from './components/GovueSelect.vue'

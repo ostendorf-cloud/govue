@@ -36,8 +36,9 @@ Two halves, one repository, one version:
   filling that contract instead of inventing a palette. It carries the account forms
   (`GovueLoginForm`, `GovueSignupForm`, `GovueTotpEnrolment`), the contact form
   (`GovueContactForm`, with a proof of work solver in a worker), the passkey button
-  (`GovuePasskeyButton`, `usePasskey`, `isBearerClient`) and the bearer client of a native
-  app (`createClient({ auth: { mode: 'bearer' } })`).
+  (`GovuePasskeyButton`, `usePasskey`, `isBearerClient`), the account view of a signed in
+  account (`GovueAccountView`, see [The account view](#the-account-view)) and the bearer client
+  of a native app (`createClient({ auth: { mode: 'bearer' } })`).
 
 It is a library, not a framework, and the difference is the direction of the calls. A framework
 owns `main` and calls the application at the lifecycle points it defines. The application
@@ -595,6 +596,41 @@ const form = useForm({
 A 413 or 415 from the server arrives as an `ApiError` with the code `request_too_large` or
 `unsupported_media_type`. Field details of the answer land on the field like with a JSON call.
 `ApiClient` has a new method, so an app that fakes the whole interface in a test adds `upload`.
+
+### The account view
+
+`GovueAccountView` is the page of a signed in account. It takes a `client` from `createClient`
+with a `csrfToken`, asks `GET /account/info` once, shows a skeleton while it waits and
+`GovueErrorState` with a retry when the request fails. The answer decides which sections show.
+
+| Component           | Does                                                              |
+| ------------------- | ----------------------------------------------------------------- |
+| `GovuePasswordForm` | Changes the password, emits `changed`, starts no session          |
+| `GovueEmailForm`    | Asks for a confirmation link to a new address, emits `requested`  |
+| `GovueOidcLink`     | Links the sign-in provider, a bearer client gets no control       |
+| `GovueDeleteForm`   | Asks for the password and a confirmation, emits `queued`          |
+| `GovueEmailConfirm` | The page behind the link of the confirmation mail                 |
+| `GovueDeleteRevoke` | The page behind the link of the deletion notice                   |
+
+- Every component works alone with a `client` and a `path` override. `enabled` false hides it.
+- An account without a password gets one short text instead of the password, email and
+  deletion forms. The provider section stays. The text names a provider only when `oidc.enabled`
+  is on.
+- `GovueEmailConfirm` and `GovueDeleteRevoke` need no session. They read the token from the
+  address, remove it with `history.replaceState`, keep it in memory only and post after a
+  click. A failed request retries with the same button. After a 5xx the mail confirm drops the
+  token and asks for a new link, since the server took it.
+- `GovueDeleteForm` names the consequence and the period in a confirmation dialog.
+  `graceDays` has to equal the server's `Config.DeleteGrace`.
+- `GovueOidcLink` shows the outcome of `?link=done` and `?link=failed`. It follows an absolute
+  `https:` redirect only.
+- Every error shows a catalogue text under `govue.account`, never the server message. A 429
+  names the wait from `Retry-After`.
+- The `security` slot of the view is left for passkeys and the authenticator app.
+
+```vue
+<GovueAccountView :client="client" @password-changed="goToLogin" @deletion-queued="goToLogin" />
+```
 
 ### MCP endpoint guard
 

@@ -126,6 +126,78 @@ const deFormal: MessageTree = {
         code: 'Code aus Ihrer Authenticator-App',
         codeHint: 'Sechs Ziffern. Ein Code gilt nur einmal.',
         passwordHint: 'Mindestens {min} Zeichen.',
+        currentPassword: 'Aktuelles Passwort',
+        newPassword: 'Neues Passwort',
+        newEmail: 'Neue E-Mail-Adresse',
+      },
+      page: {
+        title: 'Konto',
+        loading: 'Das Konto wird geladen',
+        noPassword:
+          'Dieses Konto meldet sich über einen Anbieter an und hat kein Passwort. Passwort, E-Mail-Adresse und Löschung sind hier nicht verfügbar.',
+        noPasswordNeutral:
+          'Dieses Konto hat kein Passwort. Passwort, E-Mail-Adresse und Löschung sind hier nicht verfügbar.',
+      },
+      password: {
+        title: 'Passwort ändern',
+        intro: 'Mit der Änderung enden alle Sitzungen, auch diese.',
+        submit: 'Passwort ändern',
+        done: 'Ihr Passwort wurde geändert. Alle Sitzungen sind beendet. Bitte melden Sie sich erneut an.',
+        doneSessionsLeft:
+          'Ihr Passwort wurde geändert, aber nicht alle Sitzungen konnten beendet werden. Ändern Sie das Passwort noch einmal, um die übrigen zu beenden.',
+      },
+      email: {
+        title: 'E-Mail-Adresse ändern',
+        intro:
+          'Die Adresse ist der Login. Ein Link an die neue Adresse bestätigt die Änderung. Bis dahin bleibt die alte Adresse der Login.',
+        submit: 'Bestätigungslink senden',
+        sent: 'Wenn die Adresse verwendet werden kann, ist ein Link unterwegs. Er gilt eine Stunde.',
+      },
+      oidc: {
+        title: 'Anmeldeanbieter',
+        linked: 'Dieses Konto ist mit dem Anbieter verknüpft.',
+        unlinked: 'Dieses Konto ist noch nicht mit dem Anbieter verknüpft.',
+        link: 'Anbieter verknüpfen',
+        done: 'Der Anbieter ist verknüpft.',
+        failed: 'Das Verknüpfen des Anbieters ist fehlgeschlagen. Es wurde nichts geändert.',
+      },
+      delete: {
+        title: 'Konto löschen',
+        intro:
+          'Das Konto wird nach einer Frist entfernt. Bis dahin bricht ein Link in einer Mail die Löschung ab.',
+        submit: 'Konto löschen',
+        dialogTitle: 'Dieses Konto löschen?',
+        dialogMessage:
+          'Alle Sitzungen enden jetzt. Nach {period} werden das Konto und seine Daten endgültig entfernt. Bis dahin bricht ein Link in einer Mail die Löschung ab.',
+        subject: 'Dieses Konto',
+        confirm: 'Konto löschen',
+        period: {
+          one: 'einem Tag',
+          many: '{n} Tagen',
+        },
+        queued:
+          'Das Konto ist zur Löschung vorgemerkt und wird am {due} entfernt. Alle Sitzungen sind beendet. Ein Link in der Benachrichtigung per Mail bricht die Löschung ab.',
+        queuedNoDate:
+          'Das Konto ist zur Löschung vorgemerkt. Alle Sitzungen sind beendet. Ein Link in der Benachrichtigung per Mail bricht die Löschung bis zum Ende der Frist ab.',
+      },
+      link: {
+        missing:
+          'Dieser Link ist unvollständig. Er muss genau so geöffnet werden, wie er in der Mail stand.',
+      },
+      emailConfirm: {
+        title: 'E-Mail-Adresse bestätigen',
+        intro:
+          'Mit der Bestätigung wird die neue Adresse zum Login. Eine Anmeldung ist nicht nötig.',
+        button: 'Adresse bestätigen',
+        done: 'Die Adresse ist bestätigt und jetzt der Login. Bitte melden Sie sich damit an.',
+      },
+      deleteRevoke: {
+        title: 'Kontolöschung abbrechen',
+        intro: 'Dieser Button bricht die Löschung des Kontos ab. Eine Anmeldung ist nicht nötig.',
+        button: 'Löschung abbrechen',
+        done: 'Die Löschung ist abgebrochen. Alle Sitzungen sind beendet, daher ist eine neue Anmeldung nötig.',
+        sessionsLeft:
+          'Das Beenden der Sitzungen ist fehlgeschlagen. Eine Passwortänderung nach der Anmeldung beendet jede übrige Sitzung.',
       },
       login: {
         title: 'Anmelden',
@@ -162,6 +234,20 @@ const deFormal: MessageTree = {
         network:
           'Keine Verbindung zum Server. Bitte prüfen Sie Ihr Netzwerk und versuchen Sie es erneut.',
         generic: 'Etwas ist schiefgegangen. Bitte versuchen Sie es erneut.',
+        wrongPassword: 'Das aktuelle Passwort ist nicht korrekt.',
+        tokenInvalid:
+          'Dieser Link ist nicht mehr gültig. Er ist abgelaufen oder wurde schon benutzt.',
+        linkUsedUp:
+          'Die Änderung ist möglicherweise nicht durchgegangen, und dieser Link ist verbraucht. Ein neuer Link muss angefordert werden.',
+        stale:
+          'Das Konto hat sich während der Anfrage geändert. Es wurde nichts geändert. Bitte versuchen Sie es erneut.',
+        passwordUnknown:
+          'Die Änderung ist möglicherweise nicht durchgegangen. Bitte melden Sie sich mit dem neuen Passwort an, um das herauszufinden.',
+        sessionEnded:
+          'Ihre Sitzung ist beendet. Bitte melden Sie sich erneut an und versuchen Sie es noch einmal.',
+        rateLimitedWait: 'Zu viele Versuche. Bitte versuchen Sie es {wait} erneut.',
+        passwordInvalid: 'Dieses Passwort kann nicht verwendet werden.',
+        emailInvalid: 'Diese E-Mail-Adresse ist nicht gültig.',
       },
     },
     contact: {

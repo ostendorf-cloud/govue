@@ -26,6 +26,52 @@ export interface Passkey {
   [field: string]: unknown
 }
 
+/**
+ * The 200 answer of `GET info` of the Go account/page package. A flag that is
+ * off or missing means the control is not shown. `has_password` is false for
+ * an account without a password hash, which sees no control that needs one.
+ */
+export interface AccountInfo {
+  login: string
+  /** The password form is on. */
+  password: boolean
+  has_password: boolean
+  /** The mail change is on. */
+  email: boolean
+  /** The account deletion is on. */
+  delete: boolean
+  oidc: { enabled: boolean; linked: boolean }
+  [field: string]: unknown
+}
+
+/** The 200 answer of the password change. The change stands in both cases. */
+export interface PasswordChangeResult {
+  password_changed: boolean
+  /** False when ending the sessions failed after the commit. */
+  sessions_ended: boolean
+  [field: string]: unknown
+}
+
+/** The answer of `POST oidc/link`: where the browser goes to link. */
+export interface OidcLinkResult {
+  redirect: string
+  [field: string]: unknown
+}
+
+/** The 200 answer of `POST delete`: the deletion is queued. */
+export interface DeleteResult {
+  /** RFC 3339, the time the account is removed unless the person revokes. */
+  due: string
+  sessions_ended: boolean
+  [field: string]: unknown
+}
+
+/** The 200 answer of `POST delete/revoke`. */
+export interface RevokeResult {
+  sessions_ended: boolean
+  [field: string]: unknown
+}
+
 /** The TOTP enrolment a signup answers with, once. */
 export interface Enrolment {
   /** The base32 secret, for an app that cannot scan. */
