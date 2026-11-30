@@ -111,8 +111,9 @@ type OIDCConfig struct {
 	Logins   oidc.LoginStore
 	Links    OIDCLinks
 
-	// Landing is a path on the site that the link flow returns to. Empty: the
-	// account page path.
+	// Landing is a path on the site that the link flow returns to, with the
+	// query parameter link set to done or failed. It may carry a query of its
+	// own. Empty: /account.
 	Landing string
 }
 

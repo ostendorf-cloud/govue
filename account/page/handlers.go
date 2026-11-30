@@ -53,7 +53,7 @@ type Handlers struct {
 	password bool
 	email    bool
 	deletion bool
-	links    OIDCLinks
+	link     *linkState
 }
 
 // New validates cfg and returns the handlers. It names every problem at once,
@@ -144,7 +144,12 @@ func New(cfg Config) (*Handlers, error) {
 		deletion:       cfg.DeleteData != nil,
 	}
 	if cfg.OIDC != nil {
-		h.links = cfg.OIDC.Links
+		link, err := newLinkState(h, cfg.OIDC)
+		if err != nil {
+			return nil, err
+		}
+
+		h.link = link
 	}
 
 	return h, nil
@@ -213,10 +218,10 @@ func (h *Handlers) Info() http.Handler {
 			HasPassword: has,
 			Email:       h.email,
 			Delete:      h.deletion,
-			OIDC:        oidcInfo{Enabled: h.links != nil},
+			OIDC:        oidcInfo{Enabled: h.link != nil},
 		}
-		if h.links != nil {
-			out.OIDC.Linked, err = h.links.Linked(r.Context(), id.ID)
+		if h.link != nil {
+			out.OIDC.Linked, err = h.link.links.Linked(r.Context(), id.ID)
 			if err != nil {
 				return api.Internal(fmt.Errorf("page: check for a linked identity: %w", err))
 			}
