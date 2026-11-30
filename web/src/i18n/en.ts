@@ -113,6 +113,74 @@ const en: MessageTree = {
         code: 'Code from your authenticator app',
         codeHint: 'Six digits. A code works once.',
         passwordHint: 'At least {min} characters.',
+        currentPassword: 'Current password',
+        newPassword: 'New password',
+        newEmail: 'New email address',
+      },
+      page: {
+        title: 'Account',
+        loading: 'Loading the account',
+        noPassword:
+          'This account signs in through a provider and has no password. Password, email address and deletion are not available here.',
+      },
+      password: {
+        title: 'Change password',
+        intro: 'Every session ends with the change, this one too.',
+        submit: 'Change password',
+        done: 'Your password is changed. Every session has ended. Please log in again.',
+        doneSessionsLeft:
+          'Your password is changed, but not every session could be ended. Change the password once more to end the rest.',
+      },
+      email: {
+        title: 'Change email address',
+        intro:
+          'The address is the login. A link to the new address confirms the change. The old address stays the login until then.',
+        submit: 'Send confirmation link',
+        sent: 'If the address can be used, a link is on its way. It works for one hour.',
+      },
+      oidc: {
+        title: 'Sign-in provider',
+        linked: 'This account is linked to the provider.',
+        unlinked: 'This account is not linked to the provider yet.',
+        link: 'Link provider',
+        done: 'The provider is linked.',
+        failed: 'Linking the provider failed. Nothing was changed.',
+      },
+      delete: {
+        title: 'Delete account',
+        intro:
+          'The account is removed after a grace period. A link in a mail cancels the deletion until then.',
+        submit: 'Delete account',
+        dialogTitle: 'Delete this account?',
+        dialogMessage:
+          'All sessions end now. After {period} the account and its data are removed for good. Until then a link in a mail cancels the deletion.',
+        subject: 'This account',
+        confirm: 'Delete account',
+        period: {
+          one: 'one day',
+          many: '{n} days',
+        },
+        queued:
+          'The account is queued for deletion and will be removed on {due}. All sessions have ended. A link in the notice mail cancels the deletion.',
+        queuedNoDate:
+          'The account is queued for deletion. All sessions have ended. A link in the notice mail cancels the deletion until the grace period is over.',
+      },
+      link: {
+        missing: 'This link is incomplete. It has to be opened exactly as it came in the mail.',
+      },
+      emailConfirm: {
+        title: 'Confirm email address',
+        intro: 'Confirming makes the new address the login. No login is needed.',
+        button: 'Confirm address',
+        done: 'The address is confirmed and is the login now. Please log in with it.',
+      },
+      deleteRevoke: {
+        title: 'Cancel account deletion',
+        intro: 'This button cancels the deletion of the account. No login is needed.',
+        button: 'Cancel deletion',
+        done: 'The deletion is cancelled. All sessions have ended, so a new login is needed.',
+        sessionsLeft:
+          'Ending the sessions failed. A password change after the login ends every session that is left.',
       },
       login: {
         title: 'Log in',
@@ -146,6 +214,15 @@ const en: MessageTree = {
           'Signup is not open, or the request was refused. Please reload the page and try again.',
         network: 'No connection to the server. Please check your network and try again.',
         generic: 'Something went wrong. Please try again.',
+        wrongPassword: 'The current password is not correct.',
+        tokenInvalid: 'This link is not valid any more. It has expired or was used already.',
+        stale: 'The account changed while the request ran. Nothing was changed. Please try again.',
+        passwordUnknown:
+          'The change may not have gone through. Please log in with the new password to find out.',
+        sessionEnded: 'Your session has ended. Please log in again and try once more.',
+        rateLimitedWait: 'Too many attempts. Please try again {wait}.',
+        passwordInvalid: 'This password cannot be used.',
+        emailInvalid: 'This email address is not valid.',
       },
     },
     contact: {
