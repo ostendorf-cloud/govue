@@ -3903,10 +3903,9 @@ as the product's own change.
   prefixes it knows, `android:apk-key-hash:` among them. Next step: decide when the first
   Android app needs it, probably as a separate `Config` field that feeds `RPOpaqueOrigins`.
 - Whether `mcpauth` skips the store lookup when the failure budget of an address is empty.
-  Today it does not, so an address with an empty budget costs one lookup per request and a
-  correct secret from it still passes. Skipping the lookup would stop guessing from that address
-  for good, but it would lock out valid tokens behind a shared address, a proxy or a NAT. Undecided.
-  The owner decides.
+  Decided 2026-11-30: it does not. An address with an empty budget costs one lookup per request
+  and a correct secret from it still passes. Skipping the lookup would stop guessing from that
+  address for good, but it would lock out valid tokens behind a shared address, a proxy or a NAT.
 - What the first version supports for configuration beyond the environment. Nothing reads the
   environment by itself today, and whether that stays absolute is open. The owner decides.
 
