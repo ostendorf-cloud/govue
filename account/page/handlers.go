@@ -4,13 +4,17 @@
 package page
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/ostendorf-cloud/govue/account"
 	"github.com/ostendorf-cloud/govue/api"
+	"github.com/ostendorf-cloud/govue/mail"
 	"github.com/ostendorf-cloud/govue/ratelimit"
 )
 
@@ -24,6 +28,27 @@ type Handlers struct {
 	// limiter is the wrong password budget, shared or private to the page.
 	limiter *ratelimit.Limiter
 
+	logger       *slog.Logger
+	maxBodyBytes int64
+	normalize    func(login string) string
+
+	// now is the clock of the token life and the notice. Tests replace it.
+	now func() time.Time
+
+	// The mail change.
+	store          Store
+	sender         mail.Sender
+	from           string
+	confirmURL     string
+	texts          Texts
+	pending        PendingStore
+	mailLimiter    *ratelimit.Limiter
+	mailboxLimiter *ratelimit.Limiter
+	changed        func(ctx context.Context, accountID, newLogin string) error
+
+	// inflight counts the mails and callbacks that run after an answer.
+	inflight sync.WaitGroup
+
 	// The controls that are on.
 	password bool
 	email    bool
@@ -33,9 +58,12 @@ type Handlers struct {
 
 // New validates cfg and returns the handlers. It names every problem at once,
 // each with the field it concerns, and never turns a control off to get past
-// one. A nil [Config.AccountLimiter] gets [DefaultAccountLimiter]. New logs a
-// warning when the password form is on and that limiter is private to the
-// page, since the password change then spends no part of its budget.
+// one. A nil [Config.AccountLimiter] gets [DefaultAccountLimiter], a nil
+// [Config.MailLimiter] gets [DefaultMailLimiter] and a nil
+// [Config.MailboxLimiter] gets [DefaultMailboxLimiter]. New logs a warning
+// when the password form or the mail change is on and the wrong password
+// limiter is private to the page, since the password change then spends no
+// part of its budget.
 func New(cfg Config) (*Handlers, error) {
 	list := cfg.validate()
 
@@ -67,20 +95,53 @@ func New(cfg Config) (*Handlers, error) {
 	if limiter == nil {
 		limiter = DefaultAccountLimiter()
 
-		if cfg.Password {
+		if cfg.Password || cfg.Pending != nil {
 			logger.Warn("page: the wrong password budget is private to the page, " +
 				"pass one limiter to Config.AccountLimiter and account.HandlerConfig.AccountLimiter to share it")
 		}
 	}
 
+	maxBody := cfg.MaxBodyBytes
+	if maxBody == 0 {
+		maxBody = account.DefaultMaxBodyBytes
+	}
+
+	normalize := cfg.Normalize
+	if normalize == nil {
+		normalize = func(login string) string { return login }
+	}
+
+	mailLimiter := cfg.MailLimiter
+	if mailLimiter == nil {
+		mailLimiter = DefaultMailLimiter()
+	}
+
+	mailboxLimiter := cfg.MailboxLimiter
+	if mailboxLimiter == nil {
+		mailboxLimiter = DefaultMailboxLimiter()
+	}
+
 	h := &Handlers{
-		accounts: cfg.Accounts,
-		current:  cfg.CurrentIdentity,
-		cross:    cross,
-		limiter:  limiter,
-		password: cfg.Password,
-		email:    cfg.Pending != nil,
-		deletion: cfg.DeleteData != nil,
+		accounts:       cfg.Accounts,
+		current:        cfg.CurrentIdentity,
+		cross:          cross,
+		limiter:        limiter,
+		logger:         logger,
+		maxBodyBytes:   maxBody,
+		normalize:      normalize,
+		now:            time.Now,
+		store:          cfg.Store,
+		sender:         cfg.Sender,
+		from:           cfg.From,
+		confirmURL:     cfg.ConfirmURL,
+		texts:          cfg.Texts,
+		pending:        cfg.Pending,
+		mailLimiter:    mailLimiter,
+		mailboxLimiter: mailboxLimiter,
+		changed:        cfg.Changed,
+		password:       cfg.Password,
+		email:          cfg.Pending != nil,
+		deletion:       cfg.DeleteData != nil,
 	}
 	if cfg.OIDC != nil {
 		h.links = cfg.OIDC.Links

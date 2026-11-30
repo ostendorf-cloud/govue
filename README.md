@@ -17,7 +17,9 @@ Two halves, one repository, one version:
   imports pgx).
   The server half of an account page for a signed in account, with each control switched on by
   its config field and refused at startup when a field it needs is missing (`account/page`, see
-  [Account page](docs/concepts/account-page.md)).
+  [Account page](docs/concepts/account-page.md)). The mail change has two routes, `Email` behind
+  the session and the CSRF protector and `EmailConfirm` outside `csrf.Protector`, because the
+  link in the mail opens without a session. `example/` shows both.
   Page views are counted on the server and sent to Umami, with no cookie and no script
   (`analytics`, see [Analytics](docs/concepts/govue.md#analytics)).
   Plain text mail goes out over SMTP submission with STARTTLS required and a message builder

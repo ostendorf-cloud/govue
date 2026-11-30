@@ -19,6 +19,20 @@ const (
 
 	// accountLimiterKeys bounds the accounts the default limiter tracks.
 	accountLimiterKeys = 100_000
+
+	// mailLimiterBurst is the global ceiling of mails of the mail change per
+	// hour. The one key holds it, so the limiter tracks one key.
+	mailLimiterBurst = 50
+
+	// mailboxLimiterBurst is how many mails of the mail change one mailbox
+	// may get per hour.
+	mailboxLimiterBurst = 3
+
+	// mailLimiterPer is the time over which both mail limiters refill.
+	mailLimiterPer = time.Hour
+
+	// mailboxLimiterKeys bounds the mailboxes the default limiter tracks.
+	mailboxLimiterKeys = 100_000
 )
 
 // DefaultAccountLimiter returns the limiter of the wrong password budget: a
@@ -32,4 +46,19 @@ const (
 // the budget the others see. The per client limit stays in the site's chain.
 func DefaultAccountLimiter() *ratelimit.Limiter {
 	return ratelimit.New(accountLimiterBurst, accountLimiterPer, accountLimiterKeys)
+}
+
+// DefaultMailLimiter returns the global ceiling of the mail change: 50 mails
+// per hour for the whole process, under one key. [New] uses it when
+// [Config.MailLimiter] is nil. The ceiling is per process, so several replicas
+// multiply it.
+func DefaultMailLimiter() *ratelimit.Limiter {
+	return ratelimit.New(mailLimiterBurst, mailLimiterPer, 1)
+}
+
+// DefaultMailboxLimiter returns the per mailbox limit of the mail change: 3
+// mails per hour for one mailbox, counted under mail.MailboxKey. [New] uses
+// it when [Config.MailboxLimiter] is nil.
+func DefaultMailboxLimiter() *ratelimit.Limiter {
+	return ratelimit.New(mailboxLimiterBurst, mailLimiterPer, mailboxLimiterKeys)
 }

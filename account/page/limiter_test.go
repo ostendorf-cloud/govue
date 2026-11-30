@@ -95,6 +95,75 @@ func TestDefaultAccountLimiter(t *testing.T) {
 	}
 }
 
+func TestDefaultMailLimiters(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		build func() *ratelimit.Limiter
+		burst int
+		keys  int
+	}{
+		{"global ceiling", DefaultMailLimiter, 50, 1},
+		{"per mailbox", DefaultMailboxLimiter, 3, 5},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			start := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+			l := tt.build()
+			now := start
+			l.Now = func() time.Time { return now }
+
+			for i := range tt.burst {
+				if allowed, _ := l.Take("k"); !allowed {
+					t.Fatalf("take %d refused, want a burst of %d", i+1, tt.burst)
+				}
+			}
+
+			if allowed, wait := l.Take("k"); allowed || wait <= 0 {
+				t.Fatalf("take %d = %v, wait %v, want a refusal with a wait", tt.burst+1, allowed, wait)
+			}
+
+			// One hour fills the bucket again and not beyond the burst.
+			now = start.Add(time.Hour)
+
+			for i := range tt.burst {
+				if allowed, _ := l.Take("k"); !allowed {
+					t.Fatalf("take %d after an hour refused", i+1)
+				}
+			}
+
+			if allowed, _ := l.Take("k"); allowed {
+				t.Errorf("take %d after an hour allowed, want the burst to cap at %d", tt.burst+1, tt.burst)
+			}
+
+			if a, b := tt.build(), tt.build(); a == b {
+				t.Error("two calls returned one limiter, want a new one each time")
+			}
+		})
+	}
+}
+
+// New builds the defaults for a nil limiter and keeps the ones it is given.
+func TestNewDefaultsTheMailLimiters(t *testing.T) {
+	t.Parallel()
+
+	own := ratelimit.New(7, time.Minute, 3)
+
+	fx := newMailFixture(t)
+	if fx.h.mailLimiter == nil || fx.h.mailboxLimiter == nil {
+		t.Fatal("a nil mail limiter was not replaced by a default")
+	}
+
+	fx = newMailFixture(t, func(c *Config) { c.MailLimiter = own; c.MailboxLimiter = own })
+	if fx.h.mailLimiter != own || fx.h.mailboxLimiter != own {
+		t.Error("New replaced a mail limiter it was given")
+	}
+}
+
 // TestDefaultAccountLimiterKeepsAccountsApart pins the key bound: a take on
 // one account must not evict a spent account and hand it a fresh budget.
 func TestDefaultAccountLimiterKeepsAccountsApart(t *testing.T) {
@@ -125,13 +194,17 @@ func TestNewWarnsAboutAPrivateLimiter(t *testing.T) {
 	tests := []struct {
 		name     string
 		password bool
+		email    bool
 		limiter  *ratelimit.Limiter
 		want     int
 	}{
-		{"form on, no limiter", true, nil, 1},
-		{"form on, a limiter", true, ratelimit.New(5, time.Minute, 10), 0},
-		{"form off, no limiter", false, nil, 0},
-		{"form off, a limiter", false, ratelimit.New(5, time.Minute, 10), 0},
+		{"form on, no limiter", true, false, nil, 1},
+		{"form on, a limiter", true, false, ratelimit.New(5, time.Minute, 10), 0},
+		{"form off, no limiter", false, false, nil, 0},
+		{"form off, a limiter", false, false, ratelimit.New(5, time.Minute, 10), 0},
+		{"mail change on, no limiter", false, true, nil, 1},
+		{"mail change on, a limiter", false, true, ratelimit.New(5, time.Minute, 10), 0},
+		{"both on, no limiter", true, true, nil, 1},
 	}
 
 	for _, tt := range tests {
@@ -141,6 +214,9 @@ func TestNewWarnsAboutAPrivateLimiter(t *testing.T) {
 			rec := &recorder{}
 			cfg := baseConfig(t, session{})
 			cfg.Password = tt.password
+			if tt.email {
+				withMailChange(t)(&cfg)
+			}
 			cfg.AccountLimiter = tt.limiter
 			cfg.Logger = slog.New(rec)
 

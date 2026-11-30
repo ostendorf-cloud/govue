@@ -23,6 +23,11 @@ var errMemoryFull = errors.New("page: memory store is full")
 // a confirm that lands on another replica than the request finds nothing, so a
 // site with more than one replica implements the interface over its own
 // database. It is bounded and safe for concurrent use.
+//
+// A full store fails the Put of a free address with a 500, while the Drop of a
+// taken or own address still answers 202, so at the bound the two differ. A
+// production store must not refuse a Put for capacity reasons, unless the
+// bound is the same for every address.
 type MemoryStore struct {
 	// now is the clock of the sweep of expired records. Tests replace it.
 	now func() time.Time

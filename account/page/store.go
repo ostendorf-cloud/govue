@@ -80,6 +80,9 @@ type Change struct {
 // the shipped one and is per process.
 type PendingStore interface {
 	// Put stores the record and replaces an earlier one of the same account.
+	// It must not fail for capacity reasons unless the bound is the same for
+	// every address: only a free address reaches Put, so a refusal tells a free
+	// address from a taken or own one, which answer 202 after a Drop.
 	Put(ctx context.Context, hash TokenHash, c Change) error
 
 	// Take deletes and returns the record in one step. [ErrNotFound] when

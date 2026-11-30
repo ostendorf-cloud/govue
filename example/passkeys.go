@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/ostendorf-cloud/govue/account"
-	"github.com/ostendorf-cloud/govue/account/accounttest"
 	"github.com/ostendorf-cloud/govue/middleware"
 	"github.com/ostendorf-cloud/govue/passkey"
 	"github.com/ostendorf-cloud/govue/passkey/passkeytest"
@@ -30,7 +29,7 @@ const passkeyPrefix = accountPrefix + "/passkeys"
 //
 // A bad relying party, an origin that is not https or not below the RP id,
 // is refused here, so the application does not start.
-func (a *app) buildPasskeys(accounts *accounttest.MemoryStore) error {
+func (a *app) buildPasskeys(accounts account.Store) error {
 	if a.cfg.passkeyRPID == "" {
 		return nil
 	}

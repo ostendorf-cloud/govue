@@ -17,7 +17,22 @@
 // [Config.AccountLimiter] and to [account.HandlerConfig.AccountLimiter], and
 // both count under [account.WrongPasswordKey]. A nil field gets a limiter that
 // belongs to the page alone, and the budget is then not shared. New logs a
-// warning when the password form is on and the limiter is private to the page.
+// warning when the password form or the mail change is on and the limiter is
+// private to the page.
+//
+// # The mail change
+//
+// [Handlers.Email] takes the current password and a new address and answers
+// 202 with one body for a free address, a taken one, the caller's own and a
+// refused resend. The mail leaves after the answer, in a goroutine, so a site
+// calls [Handlers.Wait] at shutdown. [Handlers.EmailConfirm] takes the token
+// of the link and nothing else. It needs no session and starts none, since the
+// link is often opened on another device, so a site mounts it outside the
+// session bound CSRF middleware, behind a per client rate limit. It keeps the
+// origin check. A confirmed change sends a notice to the old address, which
+// holds no token and no link. [Config.Changed] runs after the change, with no
+// request, for a site that ends sessions or keeps its own copy of the login.
+// The ceiling of mails per hour and the limit per mailbox are per process.
 //
 // The package imports no session package. It takes a logger and never builds
 // one that writes: a nil [Config.Logger] discards.

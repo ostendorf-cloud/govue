@@ -399,10 +399,12 @@ removed, err := page.RunDeletions(ctx, page.JobConfig{Store: s, DeleteData: f})
   `page.ErrConflict` is a store failure and answers 500 `internal` with a generic text. The
   token is not put back, since a put back would open a second use. The person asks again, the
   old link is dead, and a new request costs one mail within the limits.
-- After the change the site's `Changed(ctx, accountID, newLogin)` callback refreshes the data
-  of the sessions it holds. It gets no request and no response writer, so it cannot start a
-  session. A mail change ends no session. A failure is logged by type and does not undo the
-  change.
+- After the change the site's `Changed(ctx, accountID, newLogin)` callback refreshes or ends
+  the sessions it holds. It gets no request and no response writer, so it cannot start a
+  session. The page itself ends no session. A site whose session holds the login must refresh
+  or end its sessions in `Changed`, because `VerifyPassword` looks the account up by that
+  login and the old one no longer matches. The example ends every session of the account. A
+  failure is logged by type and does not undo the change.
 - The old address gets a change notice after every confirmed change. It is not optional: a
   missing text function is a config error. The mail holds:
   - no token
@@ -673,9 +675,11 @@ removed, err := page.RunDeletions(ctx, page.JobConfig{Store: s, DeleteData: f})
     domain separator and the account id, so the limiter holds no raw id.
     `account.Handlers.ChangePassword` and the two routes of `page` all call it, and a test in
     `page` pins that a wrong password on one route spends the budget of the others.
-  - the mail request key: counts every mail change request of the account, right password or
-    not, so a stolen session cannot send mail in a loop. It is private to `page`, made the same
-    way with a separate domain separator, so it never collides with the first key.
+  - the mail request key: counts every mail change request of the account that passed the
+    password check, so a thief who also holds the password cannot send mail in a loop. A wrong
+    password spends the wrong password key, sends no mail and takes no token of this key. It is
+    private to `page`, made the same way with a separate domain separator, so it never
+    collides with the first key.
 - One limiter has one rate. The mail request key therefore gets the same burst of five per
   fifteen minutes as the wrong password key, and a person who requests a sixth mail change
   within the window waits like a wrong password does. A site that wants another rate for mail
@@ -699,7 +703,8 @@ removed, err := page.RunDeletions(ctx, page.JobConfig{Store: s, DeleteData: f})
   The commit comes first, then `EndSessions`. The outcomes of `ChangePassword` stay. One rule
   for every session keeps today's handler as it is.
 - The view emits `changed` after a 200 and says the person signs in again. It starts no session.
-- A mail change ends no session. It notifies the old address.
+- The page ends no session after a mail change. It notifies the old address. A site whose
+  session holds the login refreshes or ends its sessions in `Changed`.
 
 ### CSRF and bearer clients
 
