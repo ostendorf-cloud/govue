@@ -137,7 +137,7 @@ func (h *Handlers) OIDCLink() http.Handler {
 // to be mounted: Login would start a sign in.
 //
 // The finish reads the session on the provider's redirect back, which is a
-// cross site navigation. A site that sets [session.Config.SameSiteStrict] with
+// cross site navigation. A site that sets session.Config.SameSiteStrict with
 // a provider on another site gets no session cookie there, and every link ends
 // in link=failed. The link needs a Lax session cookie, the default, or a
 // provider on the same site.
