@@ -1,5 +1,29 @@
 # Changelog
 
+## [v0.13.0](https://github.com/ostendorf-cloud/govue/compare/v0.12.0...v0.13.0) (2026-11-30)
+
+### Features
+
+- **account/page:** add the account deletion with a grace period ([#322](https://github.com/ostendorf-cloud/govue/pull/322))
+- **account/page:** add the OIDC link to the account page ([#321](https://github.com/ostendorf-cloud/govue/pull/321))
+- **account/page:** add the mail change with confirmation ([#320](https://github.com/ostendorf-cloud/govue/pull/320))
+- **web:** add the account view and its sections ([#319](https://github.com/ostendorf-cloud/govue/pull/319))
+- **account/page:** add the account page base and info route ([#318](https://github.com/ostendorf-cloud/govue/pull/318))
+- **account:** add the account page additions ([#317](https://github.com/ostendorf-cloud/govue/pull/317))
+- **frontend:** add a theme-color pair per route ([#308](https://github.com/ostendorf-cloud/govue/pull/308))
+- **ratelimit:** add a read only Peek check ([#304](https://github.com/ostendorf-cloud/govue/pull/304))
+- **mcpauth:** add the guard in front of an MCP endpoint ([#302](https://github.com/ostendorf-cloud/govue/pull/302))
+- **frontend:** redirect the legal pages of an app to a landing origin ([#299](https://github.com/ostendorf-cloud/govue/pull/299))
+- **web:** add a raw upload call and GovueFileInput ([#298](https://github.com/ostendorf-cloud/govue/pull/298))
+- **web:** add the agreement page type ([#297](https://github.com/ostendorf-cloud/govue/pull/297))
+- **mail:** add MailboxKey to fold Gmail address variants ([#296](https://github.com/ostendorf-cloud/govue/pull/296))
+
+### Bug Fixes
+
+- **web:** clear the file refusal when a form resets ([#309](https://github.com/ostendorf-cloud/govue/pull/309))
+- **ci:** use the client id for the dependencies app token ([#288](https://github.com/ostendorf-cloud/govue/pull/288))
+- **ci:** use the client id for the release app token ([#286](https://github.com/ostendorf-cloud/govue/pull/286))
+
 ## [v0.12.0](https://github.com/ostendorf-cloud/govue/compare/v0.11.0...v0.12.0) (2026-11-26)
 
 ### Features
