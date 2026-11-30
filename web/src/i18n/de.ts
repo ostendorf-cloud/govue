@@ -123,6 +123,8 @@ const de: MessageTree = {
         loading: 'Das Konto wird geladen',
         noPassword:
           'Dieses Konto meldet sich über einen Anbieter an und hat kein Passwort. Passwort, E-Mail-Adresse und Löschung sind hier nicht verfügbar.',
+        noPasswordNeutral:
+          'Dieses Konto hat kein Passwort. Passwort, E-Mail-Adresse und Löschung sind hier nicht verfügbar.',
       },
       password: {
         title: 'Passwort ändern',

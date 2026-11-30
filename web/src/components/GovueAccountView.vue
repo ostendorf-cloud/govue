@@ -123,7 +123,13 @@ function paths(value: string | undefined): { path?: string } {
         v-if="showNoPassword"
         class="rounded-lg border border-border bg-bg-subtle px-5 py-4 text-base text-text"
       >
-        {{ t('govue.account.page.noPassword') }}
+        {{
+          t(
+            info?.oidc?.enabled === true
+              ? 'govue.account.page.noPassword'
+              : 'govue.account.page.noPasswordNeutral',
+          )
+        }}
       </p>
 
       <GovuePasswordForm

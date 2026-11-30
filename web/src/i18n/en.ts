@@ -122,6 +122,8 @@ const en: MessageTree = {
         loading: 'Loading the account',
         noPassword:
           'This account signs in through a provider and has no password. Password, email address and deletion are not available here.',
+        noPasswordNeutral:
+          'This account has no password. Password, email address and deletion are not available here.',
       },
       password: {
         title: 'Change password',

@@ -189,6 +189,27 @@ describe('GovueAccountView', () => {
     expect(screen.getByRole('button', { name: 'Link provider' })).toBeVisible()
   })
 
+  it('does not claim a provider for an account without a password when oidc is off', async () => {
+    setup({
+      serverOptions: { info: { has_password: false, oidc: { enabled: false, linked: false } } },
+    })
+
+    expect(
+      await screen.findByText(
+        'This account has no password. Password, email address and deletion are not available here.',
+      ),
+    ).toBeVisible()
+    expect(screen.queryByText(/provider/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Sign-in provider' })).not.toBeInTheDocument()
+  })
+
+  it('does not claim a provider when the info answer has no oidc entry', async () => {
+    setup({ serverOptions: { info: { has_password: false, oidc: undefined } } })
+
+    expect(await screen.findByText(/^This account has no password\./)).toBeVisible()
+    expect(screen.queryByText(/signs in through a provider/)).not.toBeInTheDocument()
+  })
+
   it('leaves the no password text out when every password control is off anyway', async () => {
     setup({
       serverOptions: {
@@ -273,6 +294,16 @@ describe('GovueAccountView', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Das Konto wird geladen')
     expect(container).toBeTruthy()
     expect(await screen.findByText(/hat kein Passwort/)).toBeVisible()
+  })
+
+  it('shows the German neutral no password text when oidc is off', async () => {
+    setup({
+      language: 'de',
+      serverOptions: { info: { has_password: false, oidc: { enabled: false, linked: false } } },
+    })
+
+    expect(await screen.findByText(/^Dieses Konto hat kein Passwort\./)).toBeVisible()
+    expect(screen.queryByText(/Anbieter/)).not.toBeInTheDocument()
   })
 
   it.each(LANGUAGES)('has no text of its own in %s', async (language) => {
