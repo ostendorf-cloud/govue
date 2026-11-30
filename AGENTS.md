@@ -63,6 +63,13 @@ repeated here.
   and 639px. Between 480 and 639px the open list hangs from the header element below the bar,
   so nothing between the header and the list may be positioned. "The header and the
   navigation" is the spec.
+- `GovueAccountView` is the account page of a signed in account: one `GET info`, a skeleton, then
+  `GovuePasswordForm`, `GovueEmailForm`, `GovueOidcLink` and `GovueDeleteForm`, each hidden by
+  its flag and each usable alone with a `client` and a `path`. `GovueEmailConfirm` and
+  `GovueDeleteRevoke` are the session-less pages behind a mail link: the token leaves the
+  address bar through `useLinkToken`, lives in memory only and is posted after a click. Texts
+  are `govue.account`, never the server message. `web/example/accountPageServerFake.ts` and
+  `accountPageTestKit.ts` are the fake and the test kit of these tests.
 - `web/src/i18n/` holds the language layer: the `createGovueI18n` plugin, the German and
   English catalogues and `catalogues.ts`, the one list of languages. `GovueLanguageSwitch`
   lives in `web/src/components/` with the other components.
