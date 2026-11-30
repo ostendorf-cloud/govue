@@ -46,6 +46,11 @@ type Handlers struct {
 	mailboxLimiter *ratelimit.Limiter
 	changed        func(ctx context.Context, accountID, newLogin string) error
 
+	// The deletion.
+	allowDelete func(r *http.Request, accountID string) error
+	revokeURL   string
+	grace       time.Duration
+
 	// inflight counts the mails and callbacks that run after an answer.
 	inflight sync.WaitGroup
 
@@ -121,6 +126,11 @@ func New(cfg Config) (*Handlers, error) {
 		mailboxLimiter = DefaultMailboxLimiter()
 	}
 
+	grace := cfg.DeleteGrace
+	if grace == 0 {
+		grace = DefaultDeleteGrace
+	}
+
 	h := &Handlers{
 		accounts:       cfg.Accounts,
 		current:        cfg.CurrentIdentity,
@@ -142,6 +152,9 @@ func New(cfg Config) (*Handlers, error) {
 		password:       cfg.Password,
 		email:          cfg.Pending != nil,
 		deletion:       cfg.DeleteData != nil,
+		allowDelete:    cfg.AllowDelete,
+		revokeURL:      cfg.RevokeURL,
+		grace:          grace,
 	}
 	if cfg.OIDC != nil {
 		link, err := newLinkState(h, cfg.OIDC)

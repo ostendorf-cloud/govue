@@ -101,8 +101,14 @@ const (
 // hashEmailToken is the hash a token is stored under. Only this value is ever
 // stored or looked up, never the token.
 func hashEmailToken(token string) TokenHash {
+	return hashWithDomain(emailTokenDomain, token)
+}
+
+// hashWithDomain is the SHA-256 of a domain separator and a token. Each kind
+// of token has a domain of its own, so one kind cannot stand in for another.
+func hashWithDomain(domain, token string) TokenHash {
 	h := sha256.New()
-	h.Write([]byte(emailTokenDomain))
+	h.Write([]byte(domain))
 	h.Write([]byte(token))
 
 	var out TokenHash
@@ -111,14 +117,22 @@ func hashEmailToken(token string) TokenHash {
 	return out
 }
 
-// newEmailToken returns a fresh token and its hash.
-func newEmailToken() (token string, hash TokenHash, err error) {
+// drawToken returns 256 random bits as base64url text.
+func drawToken() (string, error) {
 	raw := make([]byte, emailTokenBytes)
 	if _, err := rand.Read(raw); err != nil {
-		return "", TokenHash{}, fmt.Errorf("page: read random bytes: %w", err)
+		return "", fmt.Errorf("page: read random bytes: %w", err)
 	}
 
-	token = base64.RawURLEncoding.EncodeToString(raw)
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// newEmailToken returns a fresh token and its hash.
+func newEmailToken() (token string, hash TokenHash, err error) {
+	token, err = drawToken()
+	if err != nil {
+		return "", TokenHash{}, err
+	}
 
 	return token, hashEmailToken(token), nil
 }
@@ -190,6 +204,35 @@ func busy() error {
 	return err
 }
 
+// checkPassword is the re-authentication of every action of the page: a peek of
+// the wrong password budget, then the password. An account over its budget is
+// refused before any derivation, so a thief gets no answer about the password
+// and costs no hashing. A wrong password takes a token of the budget and
+// answers 403, and nothing else ever does.
+func (h *Handlers) checkPassword(ctx context.Context, id account.Identity, password string) error {
+	budget := account.WrongPasswordKey(id.ID)
+	if allowed, wait := h.limiter.Peek(budget); !allowed {
+		return api.TooManyRequests(wait)
+	}
+
+	if err := h.accounts.VerifyPassword(ctx, id, password); err != nil {
+		switch {
+		case errors.Is(err, account.ErrInvalidCredentials):
+			// The one place a token of the budget is spent. Take reports a
+			// race lost to a concurrent attempt, and the refusal stands.
+			_, _ = h.limiter.Take(budget)
+
+			return api.New(http.StatusForbidden, account.CodeInvalidCredentials, messageWrongCurrent)
+		case errors.Is(err, account.ErrHashingBusy):
+			return busy()
+		default:
+			return api.Internal(fmt.Errorf("page: verify password: %w", err))
+		}
+	}
+
+	return nil
+}
+
 // Email answers POST with the start of a mail change. The body holds
 // current_password and new_email. The steps run in this order and stop at the
 // first that refuses:
@@ -239,26 +282,8 @@ func (h *Handlers) serveEmail(w http.ResponseWriter, r *http.Request) error {
 
 	ctx := r.Context()
 
-	// An account over its budget is refused before any derivation, so a thief
-	// gets no answer about the password and costs no hashing.
-	budget := account.WrongPasswordKey(id.ID)
-	if allowed, wait := h.limiter.Peek(budget); !allowed {
-		return api.TooManyRequests(wait)
-	}
-
-	if err := h.accounts.VerifyPassword(ctx, id, req.CurrentPassword); err != nil {
-		switch {
-		case errors.Is(err, account.ErrInvalidCredentials):
-			// The one place a token of the budget is spent. Take reports a
-			// race lost to a concurrent attempt, and the refusal stands.
-			_, _ = h.limiter.Take(budget)
-
-			return api.New(http.StatusForbidden, account.CodeInvalidCredentials, messageWrongCurrent)
-		case errors.Is(err, account.ErrHashingBusy):
-			return busy()
-		default:
-			return api.Internal(fmt.Errorf("page: verify password: %w", err))
-		}
+	if err := h.checkPassword(ctx, id, req.CurrentPassword); err != nil {
+		return err
 	}
 
 	if allowed, wait := h.limiter.Take(mailRequestKey(id.ID)); !allowed {
