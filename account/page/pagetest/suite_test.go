@@ -7,9 +7,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,10 +39,81 @@ var passwordHash = sync.OnceValues(func() (string, error) {
 	return hasher.HashPassword(context.Background(), password)
 })
 
+// faults breaks one rule of the contract on a memory site. The zero value is
+// the site that keeps every rule.
+type faults struct {
+	// clearIgnoresDue lets ClearDeletion revoke an account that is due.
+	clearIgnoresDue bool
+	// claimIgnoresLease lets ClaimDeletions hand out an account again at once.
+	claimIgnoresLease bool
+	// setLoginIgnoresQueue lets SetLogin rename a queued account.
+	setLoginIgnoresQueue bool
+	// repeatReportsQueued makes a repeated QueueDeletion answer queued true.
+	repeatReportsQueued bool
+	// passkeyIgnoresQueue lets a queued account sign in with a passkey.
+	passkeyIgnoresQueue bool
+	// lookupIgnoresQueue lets the session lookup accept a queued account.
+	lookupIgnoresQueue bool
+	// deleteIgnoresQueueAndDue lets DeleteAccount act on any account.
+	deleteIgnoresQueueAndDue bool
+}
+
+// faultQueue is the deletion queue of a memory site with the faults applied.
+// Its methods hide those of the embedded queue.
+type faultQueue struct {
+	*page.MemoryDeletions
+
+	f faults
+}
+
+func (q faultQueue) QueueDeletion(ctx context.Context, id string, hash page.TokenHash, due time.Time) (bool, time.Time, error) {
+	queued, stored, err := q.MemoryDeletions.QueueDeletion(ctx, id, hash, due)
+	if err == nil && q.f.repeatReportsQueued {
+		queued = true
+	}
+
+	return queued, stored, err
+}
+
+func (q faultQueue) ClearDeletion(ctx context.Context, hash page.TokenHash, now time.Time) (string, error) {
+	if q.f.clearIgnoresDue {
+		// Before every due time, whatever the clock says.
+		now = time.Time{}
+	}
+
+	return q.MemoryDeletions.ClearDeletion(ctx, hash, now)
+}
+
+func (q faultQueue) ClaimDeletions(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]string, error) {
+	if q.f.claimIgnoresLease {
+		lease = 0
+	}
+
+	return q.MemoryDeletions.ClaimDeletions(ctx, now, limit, lease)
+}
+
+func (q faultQueue) DeleteAccount(ctx context.Context, id string, now time.Time) error {
+	if !q.f.deleteIgnoresQueueAndDue {
+		return q.MemoryDeletions.DeleteAccount(ctx, id, now)
+	}
+
+	// A clock far past every due time, and success for an account that is not
+	// queued at all.
+	err := q.MemoryDeletions.DeleteAccount(ctx, id, time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC))
+	if errors.Is(err, page.ErrNotFound) {
+		return nil
+	}
+
+	return err
+}
+
 // memorySite is a site over memory: accounts, sessions and the deletion queue.
-// Each lookup refuses a queued account, as the contract asks.
+// Each lookup refuses a queued account, as the contract asks, unless a fault
+// says otherwise.
 type memorySite struct {
 	deletions *page.MemoryDeletions
+	queue     faultQueue
+	faults    faults
 	accounts  *accounttest.MemoryStore
 	svc       *account.Service
 
@@ -69,7 +144,7 @@ func (g guarded) FindByLogin(ctx context.Context, login string) (account.Record,
 
 // pageStore is the [page.Store] of the site.
 type pageStore struct {
-	*page.MemoryDeletions
+	faultQueue
 
 	site *memorySite
 }
@@ -91,7 +166,7 @@ func (s pageStore) SetLogin(_ context.Context, id, oldLogin, newLogin string) er
 	s.site.mu.Lock()
 	defer s.site.mu.Unlock()
 
-	if s.site.deletions.Queued(id) || s.site.logins[id] != oldLogin {
+	if (s.site.deletions.Queued(id) && !s.site.faults.setLoginIgnoresQueue) || s.site.logins[id] != oldLogin {
 		return page.ErrConflict
 	}
 
@@ -109,8 +184,17 @@ func (s pageStore) SetLogin(_ context.Context, id, oldLogin, newLogin string) er
 func newMemorySite(t *testing.T) pagetest.Site {
 	t.Helper()
 
+	return newFaultySite(t, faults{})
+}
+
+func newFaultySite(t *testing.T, f faults) pagetest.Site {
+	t.Helper()
+
+	deletions := page.NewMemoryDeletions(nil)
 	site := &memorySite{
-		deletions: page.NewMemoryDeletions(nil),
+		deletions: deletions,
+		queue:     faultQueue{MemoryDeletions: deletions, f: f},
+		faults:    f,
 		accounts:  accounttest.NewMemoryStore(accounttest.MemoryConfig{}),
 		logins:    map[string]string{},
 		sessions:  map[string]string{},
@@ -150,7 +234,7 @@ func newMemorySite(t *testing.T) pagetest.Site {
 	return pagetest.Site{
 		Config: page.Config{
 			Accounts: site.svc,
-			Store:    pageStore{MemoryDeletions: site.deletions, site: site},
+			Store:    pageStore{faultQueue: site.queue, site: site},
 			CurrentIdentity: func(r *http.Request) (account.Identity, bool, error) {
 				cookie, err := r.Cookie("sid")
 				if err != nil {
@@ -161,7 +245,7 @@ func newMemorySite(t *testing.T) pagetest.Site {
 				defer site.mu.Unlock()
 
 				id, ok := site.sessions[cookie.Value]
-				if !ok || site.deletions.Queued(id) {
+				if !ok || (site.deletions.Queued(id) && !f.lookupIgnoresQueue) {
 					return account.Identity{}, false, nil
 				}
 
@@ -234,7 +318,7 @@ func newMemorySite(t *testing.T) pagetest.Site {
 			{
 				Name: "passkey",
 				Allows: func(_ *testing.T, id account.Identity) bool {
-					return !site.deletions.Queued(id.ID)
+					return f.passkeyIgnoresQueue || !site.deletions.Queued(id.ID)
 				},
 			},
 		},
@@ -245,6 +329,82 @@ func TestRun_memorySite(t *testing.T) {
 	t.Parallel()
 
 	pagetest.Run(t, pagetest.Harness{NewSite: newMemorySite})
+}
+
+// faultEnv names the fault the helper test runs a site with.
+const faultEnv = "PAGETEST_FAULT"
+
+// brokenSites are the sites a conformance suite must fail: each one breaks a
+// single rule of the contract. The none case is the control, the same run
+// without a fault, so a failure of the others is the fault and nothing else.
+var brokenSites = []struct {
+	name   string
+	faults faults
+	// failing is the name of a check that has to fail. Empty for the control,
+	// which has to pass.
+	failing string
+}{
+	{"none", faults{}, ""},
+	{"ClearDeletion ignores the due time", faults{clearIgnoresDue: true}, "ClearDeletion/RefusesUnknownUsedAndLate"},
+	{"ClaimDeletions ignores the lease", faults{claimIgnoresLease: true}, "ClaimDeletions/HidesUntilTheLeaseEnds"},
+	{"SetLogin ignores the queue", faults{setLoginIgnoresQueue: true}, "SetLogin/AnswersConflict"},
+	{"a repeated QueueDeletion reports queued", faults{repeatReportsQueued: true}, "QueueDeletion/RepeatKeepsTheFirst"},
+	{"the passkey path ignores the queue", faults{passkeyIgnoresQueue: true}, "Delete/QueuesAndBlocksEveryPath"},
+	{"the session lookup ignores the queue", faults{lookupIgnoresQueue: true}, "CurrentIdentity/RefusesAQueuedAccount"},
+	{"DeleteAccount ignores the queue and the due time", faults{deleteIgnoresQueueAndDue: true}, "DeleteAccount/ActsOnlyOnQueuedAndDue"},
+}
+
+// TestRun_faultHelper runs the suite on one broken site, named by the
+// environment, and is skipped without it. TestRun_brokenSite starts it in a
+// process of its own: pagetest.Run takes a *testing.T, and a failure of it
+// cannot be caught inside the test that runs it.
+func TestRun_faultHelper(t *testing.T) {
+	name := os.Getenv(faultEnv)
+	if name == "" {
+		t.Skip("started by TestRun_brokenSite")
+	}
+
+	for _, b := range brokenSites {
+		if b.name == name {
+			pagetest.Run(t, pagetest.Harness{NewSite: func(t *testing.T) pagetest.Site { return newFaultySite(t, b.faults) }})
+
+			return
+		}
+	}
+
+	t.Fatalf("no broken site named %q", name)
+}
+
+// Every guard of the suite has to bite: a site that breaks one rule makes Run
+// fail, and the same site without the fault passes.
+func TestRun_brokenSite(t *testing.T) {
+	t.Parallel()
+
+	for _, b := range brokenSites {
+		t.Run(b.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The test binary runs itself, and only the helper test.
+			//nolint:gosec // G204: the binary is this test, the arguments are constants.
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRun_faultHelper$", "-test.v", "-test.count=1")
+			cmd.Env = append(os.Environ(), faultEnv+"="+b.name)
+
+			out, err := cmd.CombinedOutput()
+
+			var exit *exec.ExitError
+
+			switch {
+			case b.failing == "":
+				if err != nil {
+					t.Fatalf("the site without a fault fails the suite: %v\n%s", err, out)
+				}
+			case !errors.As(err, &exit):
+				t.Fatalf("the broken site passes the suite, err = %v\n%s", err, out)
+			case !strings.Contains(string(out), "--- FAIL: TestRun_faultHelper/"+b.failing):
+				t.Errorf("no check named %q failed\n%s", b.failing, out)
+			}
+		})
+	}
 }
 
 // A config without DeleteData skips the deletion checks and keeps the store
