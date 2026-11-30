@@ -48,6 +48,39 @@
 // identity and a missing session among them, redirects to [OIDCConfig.Landing]
 // with link=failed and names no cause. Success redirects with link=done.
 //
+// # The account deletion
+//
+// [Handlers.Delete] needs [Config.DeleteData], [Config.Sender], [Config.From],
+// [Config.RevokeURL] and [Texts.Deletion]. It takes the account from the
+// session, checks the current password, asks [Config.AllowDelete], queues the
+// deletion with a revoke token and a due time [Config.DeleteGrace] away
+// (seven days by default, at least one hour), ends every session and sends the
+// notice after the answer. The answer is 200 with due and sessions_ended. A
+// repeat of the request finds no session and answers 401 through
+// [Config.CurrentIdentity], sends no mail and spends no wrong password budget.
+//
+// The revoke token is 32 random bytes under a domain separator of its own, and
+// only its hash is stored. [Handlers.DeleteRevoke] takes the token and nothing
+// else. It needs no session, starts none and keeps the origin check, so a site
+// mounts it outside the session bound CSRF middleware, behind a per client
+// rate limit. It clears the queue, then ends every session of the account.
+// Between those two calls a request that already passed the session lookup can
+// still run, and that is the one window of the revoke. Every unknown, used or
+// late token answers token_invalid, and an account the job has claimed is late
+// whatever the clock says. A store failure answers 500 and leaves the
+// token intact, so the same link works on a retry.
+//
+// [RunDeletions] removes the accounts that are due. It is one shot for an
+// external cron: the site writes a small program that calls it once and exits
+// non zero on an error, and its own chart holds the CronJob. govue ships no
+// binary and the package starts no goroutine and no ticker. A run claims the
+// due accounts in batches of 100 through [Store.ClaimDeletions], hides them
+// from an overlapping run for [JobConfig.Lease] (15 minutes by default, at
+// least one minute), calls [JobConfig.DeleteData] and then [Store.DeleteAccount]
+// for each, handles every id once, logs a failure by type and goes on. It
+// returns the number of accounts removed and the failures joined. DeleteData
+// must tolerate a repeat.
+//
 // The package imports no session package. It takes a logger and never builds
 // one that writes: a nil [Config.Logger] discards.
 //
@@ -105,7 +138,9 @@
 //     false.
 //   - ClearDeletion: UPDATE accounts SET deletion_hash = NULL, deletion_due =
 //     NULL, deletion_claimed_until = NULL WHERE deletion_hash = $1 AND
-//     deletion_due > $2 RETURNING id. No row is [ErrNotFound].
+//     deletion_due > $2 AND deletion_claimed_until IS NULL RETURNING id. A
+//     claimed account is late whatever the clock says, because the job deletes
+//     its data from the claim on. No row is [ErrNotFound].
 //   - ClaimDeletions: UPDATE accounts SET deletion_claimed_until = $3
 //     WHERE id IN (SELECT id FROM accounts WHERE deletion_due <= $1 AND
 //     (deletion_claimed_until IS NULL OR deletion_claimed_until <= $1) ORDER
@@ -132,6 +167,12 @@
 //
 // An index on expires_at lets a site delete expired rows with its own job. The
 // package starts none.
+//
+// [MemoryDeletions] is the deletion half of a [Store] in process memory, for
+// tests and the example. It knows no accounts, so a site's store embeds it and
+// checks the accounts itself. The package pagetest holds the conformance suite
+// of a site: [github.com/ostendorf-cloud/govue/account/page/pagetest.Run]
+// drives the deletion through the handlers over the site's own sign in paths.
 //
 // This schema and these statements follow the PostgreSQL documentation. They
 // have not been run against a server.

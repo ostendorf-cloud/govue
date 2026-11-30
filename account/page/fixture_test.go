@@ -108,6 +108,14 @@ func (s *failingStore) failWith(err error) {
 func newAccounts(t *testing.T) (*account.Service, *failingStore) {
 	t.Helper()
 
+	return newAccountsEnding(t, func(context.Context, string) error { return nil })
+}
+
+// newAccountsEnding is newAccounts with the callback that ends the sessions of
+// an account.
+func newAccountsEnding(t *testing.T, end func(ctx context.Context, id string) error) (*account.Service, *failingStore) {
+	t.Helper()
+
 	hasher, err := account.NewHasher(account.HasherConfig{})
 	if err != nil {
 		t.Fatalf("NewHasher: %v", err)
@@ -118,7 +126,7 @@ func newAccounts(t *testing.T) (*account.Service, *failingStore) {
 		Store:       store,
 		Hasher:      hasher,
 		Issuer:      "Example",
-		EndSessions: func(context.Context, string) error { return nil },
+		EndSessions: end,
 		Logger:      slog.New(slog.DiscardHandler),
 	})
 	if err != nil {

@@ -20,7 +20,9 @@ Two halves, one repository, one version:
   [Account page](docs/concepts/account-page.md)). The mail change has two routes, `Email` behind
   the session and the CSRF protector and `EmailConfirm` outside `csrf.Protector`, because the
   link in the mail opens without a session. The OIDC link has `OIDCLink` for the start and
-  `OIDCLinkHandlers` for the finish behind the site's callback. `example/` shows all three.
+  `OIDCLinkHandlers` for the finish behind the site's callback. The deletion has `Delete` and
+  `DeleteRevoke` with a grace period, and `RunDeletions` for the site's own CronJob.
+  `example/` shows all four.
   Page views are counted on the server and sent to Umami, with no cookie and no script
   (`analytics`, see [Analytics](docs/concepts/govue.md#analytics)).
   Plain text mail goes out over SMTP submission with STARTTLS required and a message builder
@@ -685,6 +687,73 @@ func (a *app) callback(w http.ResponseWriter, r *http.Request) {
   landing path with `?link=failed`, with no cause. Success redirects with `?link=done`.
 - A login whose cookie lacks `Link`, such as a cookie from before this field, still signs in.
 - `example/` shows the wiring with an in memory `OIDCLinks`.
+
+#### Account deletion on the server
+
+`page.Config.DeleteData` turns the deletion on. It needs the sender, `From`, `RevokeURL` (the
+page of the web app that posts the token) and `Texts.Deletion`. The grace period is seven days
+and `Config.DeleteGrace` changes it, at least one hour.
+
+```go
+mux.Handle("POST /api/v1/account/delete", checked(handlers.Delete()))
+// Outside the session and CSRF chain, behind CORS and the general rate limit.
+mux.Handle("POST /api/v1/account/delete/revoke", confirm(handlers.DeleteRevoke()))
+```
+
+- `Delete` checks the password, queues the deletion, ends every session and answers 200 with
+  `due` and `sessions_ended`. A repeat has no session left and answers 401, sends no mail and
+  spends no wrong password budget.
+- The revoke token is 32 random bytes and only its hash is stored. `DeleteRevoke` needs no
+  session and starts none. An unknown, used or late token answers `token_invalid`. A claimed
+  account is late too, whatever the clock says, so a revoke never races the job.
+- A queued account must count as unknown on every sign in path, the lookup of a session
+  included. `account/page/pagetest` is the suite that checks this against the site's own
+  paths.
+- `page.RunDeletions` removes the accounts whose grace period is over. govue ships no binary and
+  starts no ticker: the site writes a small program and runs it as a CronJob.
+
+```go
+func main() {
+    ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+    defer stop()
+
+    store, deleteData := openStore(ctx) // the site's own store and data removal
+
+    removed, err := page.RunDeletions(ctx, page.JobConfig{
+        Store:      store,
+        DeleteData: deleteData,
+        Logger:     slog.New(slog.NewJSONHandler(os.Stdout, nil)),
+    })
+    slog.Info("deletion run done", "removed", removed)
+
+    if err != nil {
+        os.Exit(1)
+    }
+}
+```
+
+The chart of the site holds the CronJob. Overlapping runs are safe, because a claim hides an
+account for `JobConfig.Lease` (15 minutes by default) and `DeleteAccount` acts once:
+
+```yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "app.fullname" . }}-delete-accounts
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: delete-accounts
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              command: ["/delete-accounts"]
+```
 
 ### MCP endpoint guard
 
