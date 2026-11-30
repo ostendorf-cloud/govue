@@ -34,6 +34,20 @@
 // request, for a site that ends sessions or keeps its own copy of the login.
 // The ceiling of mails per hour and the limit per mailbox are per process.
 //
+// # The OIDC link
+//
+// [Handlers.OIDCLink] answers POST for a signed in cookie session with the
+// address of the identity provider and stores a login with [oidc.Login.Link]
+// set in the login cookie, which holds no account id. A bearer client is
+// refused. The finish is [Handlers.OIDCLinkHandlers]: the site keeps one
+// callback route, reads the login cookie there and sends a login with Link set
+// to the Callback of these handlers and any other login to its own sign in
+// handlers. The finish takes the account from the current session of its own
+// request, calls [OIDCLinks.Link] with the issuer of the provider and the
+// subject of the verified token, and starts no session. Every failure, a taken
+// identity and a missing session among them, redirects to [OIDCConfig.Landing]
+// with link=failed and names no cause. Success redirects with link=done.
+//
 // The package imports no session package. It takes a logger and never builds
 // one that writes: a nil [Config.Logger] discards.
 //

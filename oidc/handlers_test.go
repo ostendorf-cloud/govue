@@ -291,6 +291,60 @@ func TestTheCallbackFinishesTheLogin(t *testing.T) {
 	}
 }
 
+// TestTheCallbackIgnoresTheLinkMode pins that Login.Link changes nothing here:
+// a login without lk, like a cookie written before the field, signs in, and a
+// link login reaches StartSession the same way. The choice between the two
+// finishes is the site's, made before it calls Callback.
+func TestTheCallbackIgnoresTheLinkMode(t *testing.T) {
+	// legacy is the cookie value of a release before Link existed.
+	type legacy struct {
+		State    string `json:"st"`
+		Nonce    string `json:"no"`
+		Verifier string `json:"cv"`
+		Next     string `json:"nx,omitempty"`
+	}
+
+	for _, tc := range []struct {
+		name   string
+		value  func(Login) any
+		wantTo string
+	}{
+		{"a cookie without lk", func(l Login) any {
+			return legacy{State: l.State, Nonce: l.Nonce, Verifier: l.Verifier, Next: "/lists/7"}
+		}, "/lists/7"},
+		{"a link login", func(l Login) any {
+			l.Link = true
+			l.Next = ""
+
+			return l
+		}, "/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newHandlerFixture(t, nil)
+
+			login, err := NewLogin("/lists/7")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			set := httptest.NewRecorder()
+			if err := f.codec.SetLoginCookie(set, tc.value(login)); err != nil {
+				t.Fatalf("SetLoginCookie: %v", err)
+			}
+
+			cookie := loginCookieOf(t, set, f.codec.LoginCookieName())
+			rec := f.callback(t, cookie, login, url.Values{"state": {login.State}, "code": {"the-code"}})
+
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != tc.wantTo {
+				t.Errorf("callback = %d to %q, want 303 to %q", rec.Code, rec.Header().Get("Location"), tc.wantTo)
+			}
+			if len(f.started) != 1 {
+				t.Errorf("StartSession was called %d times, want once", len(f.started))
+			}
+		})
+	}
+}
+
 func TestTheCallbackChecksTheNextTargetAgain(t *testing.T) {
 	f := newHandlerFixture(t, nil)
 	cookie, login := f.startLogin(t, "/auth/login")

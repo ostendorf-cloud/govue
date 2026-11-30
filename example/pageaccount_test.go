@@ -248,8 +248,11 @@ func TestAccountPageInfoOverHTTP(t *testing.T) {
 		if !got.Email {
 			t.Errorf("info = %+v, want the mail change on", got)
 		}
-		if got.Delete || got.OIDC.Enabled || got.OIDC.Linked {
-			t.Errorf("info = %+v, want the controls this example does not wire off", got)
+		if got.Delete {
+			t.Errorf("info = %+v, want the deletion this example does not wire off", got)
+		}
+		if !got.OIDC.Enabled || got.OIDC.Linked {
+			t.Errorf("info = %+v, want the OIDC link on and nothing linked", got)
 		}
 		if got := w.Header().Get("Cache-Control"); got != "no-store" {
 			t.Errorf("Cache-Control = %q, want no-store", got)

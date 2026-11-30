@@ -19,7 +19,8 @@ Two halves, one repository, one version:
   its config field and refused at startup when a field it needs is missing (`account/page`, see
   [Account page](docs/concepts/account-page.md)). The mail change has two routes, `Email` behind
   the session and the CSRF protector and `EmailConfirm` outside `csrf.Protector`, because the
-  link in the mail opens without a session. `example/` shows both.
+  link in the mail opens without a session. The OIDC link has `OIDCLink` for the start and
+  `OIDCLinkHandlers` for the finish behind the site's callback. `example/` shows all three.
   Page views are counted on the server and sent to Umami, with no cookie and no script
   (`analytics`, see [Analytics](docs/concepts/govue.md#analytics)).
   Plain text mail goes out over SMTP submission with STARTTLS required and a message builder
@@ -633,6 +634,57 @@ with a `csrfToken`, asks `GET /account/info` once, shows a skeleton while it wai
 ```vue
 <GovueAccountView :client="client" @password-changed="goToLogin" @deletion-queued="goToLogin" />
 ```
+
+#### The OIDC link on the server
+
+`page.Config.OIDC` turns the link on. The site passes the `*oidc.Provider` of its sign in, the
+login store it already uses (a `*session.Codec`), its `OIDCLinks` and an optional `Landing`, a
+path on the site that defaults to `/account`.
+
+```go
+handlers, err := page.New(page.Config{
+    // ...
+    OIDC: &page.OIDCConfig{Provider: provider, Logins: codec, Links: links, Landing: "/account"},
+})
+
+mux.Handle("POST /api/v1/account/oidc/link", route(handlers.OIDCLink()))
+```
+
+- `OIDCLink` answers `{"redirect": "<provider address>"}` for a signed in cookie session. It
+  stores a login with `Link` set in the login cookie. The cookie holds no account id.
+- A bearer client gets 403 and no link control. Without a session the route answers 401.
+- `OIDCLinks.Link(ctx, id, issuer, subject)` takes the issuer from `Provider.Issuer()` and the
+  subject from the verified token. It reports false when another account holds the identity and
+  true when the account holds it already. A mail address never links.
+- The site keeps one callback route and two `oidc.Handlers` values behind it: its own sign in
+  handlers, and `handlers.OIDCLinkHandlers()` for the link. Mount only `Callback` of the second.
+  The callback wrapper reads the login cookie and picks one by `Login.Link`:
+
+```go
+func (a *app) callback(w http.ResponseWriter, r *http.Request) {
+    var login oidc.Login
+    // The request still carries the cookie, so the chosen handlers read it again and clear it.
+    // discardWriter is a ResponseWriter that drops everything, so this read clears nothing.
+    if err := codec.ReadLoginCookie(discardWriter{}, r, &login); err == nil && login.Link {
+        handlers.OIDCLinkHandlers().Callback().ServeHTTP(w, r)
+
+        return
+    }
+
+    a.signIn.Callback().ServeHTTP(w, r)
+}
+```
+
+- The link handlers take the account from the session of the callback request, through
+  `CurrentIdentity`. No session means no link. They start no session.
+- The finish reads the session on the provider's redirect back, which is a cross site
+  navigation. With `session.Config.SameSiteStrict` and a provider on another site the browser
+  withholds the session cookie, and every link ends in `?link=failed`. The link needs a Lax
+  session cookie, the default, or a provider on the same site.
+- A taken identity, no session and every provider failure end the same way: a redirect to the
+  landing path with `?link=failed`, with no cause. Success redirects with `?link=done`.
+- A login whose cookie lacks `Link`, such as a cookie from before this field, still signs in.
+- `example/` shows the wiring with an in memory `OIDCLinks`.
 
 ### MCP endpoint guard
 

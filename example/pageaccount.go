@@ -213,6 +213,7 @@ func (a *app) pageConfirmURL() string {
 func (a *app) buildAccountPage(service *account.Service, logins *renamedLogins) error {
 	a.pageSender = &fakeSender{}
 	a.pagePending = page.NewMemoryStore(0)
+	a.pageLinks = newMemoryLinks()
 
 	handlers, err := page.New(page.Config{
 		Accounts:        service,
@@ -222,6 +223,17 @@ func (a *app) buildAccountPage(service *account.Service, logins *renamedLogins) 
 		Logger:          a.logger,
 		TrustedOrigins:  a.cfg.allowedOrigins,
 		Password:        true,
+
+		// The OIDC link. The login cookie is the codec's, the one the sign in
+		// uses, and its Link field marks a login that links. The callback route
+		// sends such a login to OIDCLinkHandlers, see loginCallback. The
+		// landing page is the account page of the web app.
+		OIDC: &page.OIDCConfig{
+			Provider: a.oidc,
+			Logins:   a.loginCodec,
+			Links:    a.pageLinks,
+			Landing:  "/account",
+		},
 
 		// The mail change. The sender is the in memory fake, like the contact
 		// form's. The pending store is per process, so a site with several
@@ -284,6 +296,9 @@ func (a *app) buildPageConfirmCORS() error {
 func (a *app) mountAccountPage(mux *http.ServeMux, route, checked func(http.Handler) http.Handler) {
 	mux.Handle("GET "+accountPrefix+"/info", route(a.accountPage.Info()))
 	mux.Handle("POST "+accountPrefix+"/email", checked(a.accountPage.Email()))
+	// The link start checks no password, so the general chain is enough. The
+	// finish is the shared GET /login/callback, see loginCallback.
+	mux.Handle("POST "+accountPrefix+"/oidc/link", route(a.accountPage.OIDCLink()))
 
 	// CORS first, as on the contact routes: a cross origin page must be allowed
 	// to read the answer, and a preflight needs a pattern of its own or it falls
