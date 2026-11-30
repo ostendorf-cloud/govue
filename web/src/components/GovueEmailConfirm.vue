@@ -38,6 +38,9 @@ const link = useLinkToken<Record<string, unknown>>({
   client: () => props.client,
   path: () => props.path,
   param: () => props.tokenParam,
+  // The mail confirm takes the token out of the store before it changes the
+  // address, and a 5xx does not put it back.
+  serverTakesToken: true,
   t,
 })
 const { ready, hasToken, busy, result, problem, requestId } = link

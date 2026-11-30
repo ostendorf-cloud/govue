@@ -13,6 +13,12 @@ export interface LinkTokenOptions {
   path: () => string
   /** The name of the query parameter that holds the token. */
   param: () => string
+  /**
+   * True when the server deletes the token before it acts, so that a 5xx
+   * leaves no token to retry with. The token is then dropped and the text asks
+   * for a new link. False, the default, keeps the token for a retry.
+   */
+  serverTakesToken?: boolean
   t: LanguageState['t']
 }
 
@@ -40,6 +46,7 @@ export interface LinkToken<R> {
  * rendered text and no error, so nothing a template or a devtools panel shows
  * holds it. A failed request keeps it for a retry with the same button. A
  * token the server calls invalid is dropped, since the same one fails again.
+ * So is the token of a route that takes it before it acts, after a 5xx.
  */
 export function useLinkToken<R extends object>(options: LinkTokenOptions): LinkToken<R> {
   const ready = ref(false)
@@ -80,6 +87,12 @@ export function useLinkToken<R extends object>(options: LinkTokenOptions): LinkT
       if (caught instanceof ApiError && caught.code === 'token_invalid') {
         token = undefined
         hasToken.value = false
+      } else if (options.serverTakesToken && caught instanceof ApiError && caught.status >= 500) {
+        // The server took the token before it failed and a 5xx does not give
+        // it back, so a retry would only end in token_invalid.
+        token = undefined
+        hasToken.value = false
+        problem.value = options.t('govue.account.error.linkUsedUp')
       }
       return undefined
     } finally {

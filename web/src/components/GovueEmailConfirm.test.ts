@@ -131,14 +131,14 @@ describe('GovueEmailConfirm', () => {
     expect(window.location.search).toBe('')
   })
 
-  it('keeps the token after a failed request and retries with the same button', async () => {
+  it('keeps the token after a refusal that left it alone and retries with the same button', async () => {
     const user = userEvent.setup()
     const { server } = setup()
-    server.refuseNext(() => accountRefusal(503, 'unavailable'))
+    server.refuseNext(() => accountRefusal(429, 'too_many_requests'))
 
     await waitFor(() => expect(screen.getByRole('button', CONFIRM)).toBeEnabled())
     await user.click(screen.getByRole('button', CONFIRM))
-    expect(await screen.findByRole('alert')).toHaveTextContent('The server is busy.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts.')
     expect(screen.getByRole('button', CONFIRM)).toBeEnabled()
 
     await user.click(screen.getByRole('button', CONFIRM))
@@ -146,6 +146,27 @@ describe('GovueEmailConfirm', () => {
     expect(await screen.findByRole('status')).toBeVisible()
     expect(server.requests.map((r) => r.body)).toEqual([{ token: TOKEN }, { token: TOKEN }])
   })
+
+  it.each([
+    [500, 'internal'],
+    [503, 'unavailable'],
+  ])(
+    'drops the token after a %i and asks for a new link, since the server took it',
+    async (status, code) => {
+      const user = userEvent.setup()
+      const { server } = setup()
+      server.refuseNext(() => accountRefusal(status, code))
+
+      await waitFor(() => expect(screen.getByRole('button', CONFIRM)).toBeEnabled())
+      await user.click(screen.getByRole('button', CONFIRM))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The change may not have gone through, and this link is used up. Please request a new link.',
+      )
+      expect(screen.getByRole('button', CONFIRM)).toBeDisabled()
+      expect(server.requests).toHaveLength(1)
+    },
+  )
 
   it('does not treat a 401 as a lost session', async () => {
     const user = userEvent.setup()

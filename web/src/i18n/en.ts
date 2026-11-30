@@ -216,6 +216,8 @@ const en: MessageTree = {
         generic: 'Something went wrong. Please try again.',
         wrongPassword: 'The current password is not correct.',
         tokenInvalid: 'This link is not valid any more. It has expired or was used already.',
+        linkUsedUp:
+          'The change may not have gone through, and this link is used up. Please request a new link.',
         stale: 'The account changed while the request ran. Nothing was changed. Please try again.',
         passwordUnknown:
           'The change may not have gone through. Please log in with the new password to find out.',

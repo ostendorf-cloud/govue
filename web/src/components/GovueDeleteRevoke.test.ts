@@ -141,14 +141,18 @@ describe('GovueDeleteRevoke', () => {
     expect(server.requests[0].body).toEqual({ token: 'abc' })
   })
 
-  it('keeps the token after a failed request and retries with the same button', async () => {
+  // ClearDeletion is atomic, so a failed request left the token alone.
+  it.each([
+    [500, 'internal', 'Something went wrong.'],
+    [503, 'unavailable', 'The server is busy.'],
+  ])('keeps the token after a %i and retries with the same button', async (status, code, text) => {
     const user = userEvent.setup()
     const { server } = setup()
-    server.refuseNext(() => accountRefusal(500, 'internal'))
+    server.refuseNext(() => accountRefusal(status, code))
 
     await waitFor(() => expect(screen.getByRole('button', REVOKE)).toBeEnabled())
     await user.click(screen.getByRole('button', REVOKE))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong.')
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
     expect(screen.getByRole('button', REVOKE)).toBeEnabled()
 
     await user.click(screen.getByRole('button', REVOKE))

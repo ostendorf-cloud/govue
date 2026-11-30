@@ -221,6 +221,8 @@ const de: MessageTree = {
         wrongPassword: 'Das aktuelle Passwort ist nicht korrekt.',
         tokenInvalid:
           'Dieser Link ist nicht mehr gültig. Er ist abgelaufen oder wurde schon benutzt.',
+        linkUsedUp:
+          'Die Änderung ist möglicherweise nicht durchgegangen, und dieser Link ist verbraucht. Ein neuer Link muss angefordert werden.',
         stale:
           'Das Konto hat sich während der Anfrage geändert. Es wurde nichts geändert. Bitte versuche es erneut.',
         passwordUnknown:
