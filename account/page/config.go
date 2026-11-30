@@ -25,6 +25,14 @@ const (
 	// minDeleteGrace is the shortest grace a site may set. A shorter one
 	// leaves the person no time to read the notice.
 	minDeleteGrace = time.Hour
+
+	// DefaultDeleteLease is how long a claimed account stays hidden from other
+	// runs, when [JobConfig.Lease] is zero.
+	DefaultDeleteLease = 15 * time.Minute
+
+	// minDeleteLease is the shortest lease a run may set. A shorter one lets a
+	// second run claim an account while the first still works on it.
+	minDeleteLease = time.Minute
 )
 
 // Config configures [New]. A control is on when its marker field is set:
@@ -102,6 +110,41 @@ type Config struct {
 
 	// OIDC turns the OIDC link on. Nil: no link control.
 	OIDC *OIDCConfig
+}
+
+// JobConfig configures [RunDeletions], the removal job of an external cron. It
+// takes the store and the site's removal of its data and nothing of the
+// handlers, so the small program that runs the job needs no
+// [account.Service] and no session.
+type JobConfig struct {
+	// Store and DeleteData are required. RunDeletions returns an error for a
+	// nil one.
+	Store      Store
+	DeleteData func(ctx context.Context, accountID string) error
+
+	// Lease is how long a claimed account stays hidden from other runs. Zero:
+	// [DefaultDeleteLease]. Below one minute or negative: refused. Keep it
+	// below the interval of the cron, or an account that failed waits for a
+	// second run.
+	Lease time.Duration
+
+	// Logger receives the failures of a run, by type. Nil: a logger that
+	// discards.
+	Logger *slog.Logger
+}
+
+// validate checks the job config. It never quotes a value.
+func (cfg *JobConfig) validate() []string {
+	var p problems
+
+	p.require("RunDeletions", "JobConfig.Store", cfg.Store != nil)
+	p.require("RunDeletions", "JobConfig.DeleteData", cfg.DeleteData != nil)
+
+	if cfg.Lease < 0 || (cfg.Lease > 0 && cfg.Lease < minDeleteLease) {
+		p.add("JobConfig.Lease must be zero or at least one minute")
+	}
+
+	return p.list()
 }
 
 // OIDCConfig is what the OIDC link needs.
