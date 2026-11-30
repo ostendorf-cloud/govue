@@ -297,6 +297,7 @@ func TestNewRefusesALinkBaseThatCannotTakeAToken(t *testing.T) {
 		{"has a query", "https://app.example.test/account/confirm?next=1"},
 		{"has an empty query", "https://app.example.test/account/confirm?"},
 		{"has a fragment", "https://app.example.test/account/confirm#top"},
+		{"has an empty fragment", "https://app.example.test/account/confirm#"},
 		{"has credentials", "https://user:pass@app.example.test/account/confirm"},
 		{"no host", "https:///account/confirm"},
 	}

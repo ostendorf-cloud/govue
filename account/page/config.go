@@ -223,8 +223,14 @@ func (cfg *Config) validate() []string {
 	return p.list()
 }
 
-// mailLinkBase reports whether s can take ?token= and stand in a mail.
+// mailLinkBase reports whether s can take ?token= and stand in a mail. A hash
+// character is refused anywhere, since url.Parse reports an empty fragment as
+// none and a token appended after it would land in the fragment.
 func mailLinkBase(s string) bool {
+	if strings.Contains(s, "#") {
+		return false
+	}
+
 	u, err := url.Parse(s)
 	if err != nil {
 		return false
