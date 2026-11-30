@@ -39,9 +39,12 @@ func (a *app) buildAccounts() error {
 	}
 
 	accounts := accounttest.NewMemoryStore(accounttest.MemoryConfig{})
-	a.accountStore = accounts
+	// The mail change renames a login, which the conformance fake cannot do.
+	// Every reader of a login goes through this wrapper.
+	logins := newRenamedLogins(accounts)
+	a.accountStore = logins
 	service, err := account.NewService(account.ServiceConfig{
-		Store:  accounts,
+		Store:  logins,
 		Hasher: hasher,
 		Issuer: accountIssuer,
 		// A password change ends every session of the account, device
@@ -81,14 +84,14 @@ func (a *app) buildAccounts() error {
 	}
 	a.accounts = handlers
 
-	if err := a.buildAccountPage(service); err != nil {
+	if err := a.buildAccountPage(service, logins); err != nil {
 		return err
 	}
 
 	if err := a.buildDevices(service); err != nil {
 		return err
 	}
-	if err := a.buildPasskeys(accounts); err != nil {
+	if err := a.buildPasskeys(logins); err != nil {
 		return err
 	}
 

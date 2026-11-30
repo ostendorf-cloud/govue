@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/ostendorf-cloud/govue/account"
-	"github.com/ostendorf-cloud/govue/account/accounttest"
 	"github.com/ostendorf-cloud/govue/account/page"
 	"github.com/ostendorf-cloud/govue/analytics"
 	"github.com/ostendorf-cloud/govue/api"
@@ -65,7 +64,7 @@ type app struct {
 	// accounts are the local account handlers, with their own stricter rate
 	// limit. See buildAccounts.
 	accounts      *account.Handlers
-	accountStore  *accounttest.MemoryStore
+	accountStore  *renamedLogins
 	authLimiter   *ratelimit.Limiter
 	authRateLimit *middleware.RateLimit
 
@@ -73,6 +72,12 @@ type app struct {
 	// the password change and the account page both hold. See buildAccounts.
 	accountLimiter *ratelimit.Limiter
 	accountPage    *page.Handlers
+	// pageSender and pagePending are the mail change's fake sender and pending
+	// store, and pageConfirmCORS the CORS handler of its confirm route, which
+	// sits outside the session chain. See buildAccountPage.
+	pageSender      *fakeSender
+	pagePending     *page.MemoryStore
+	pageConfirmCORS *middleware.CORS
 
 	// passkeys are the passkey handlers and passkeyStore their memory store.
 	// Both are nil unless PASSKEY_RP_ID is set. See buildPasskeys.
@@ -144,11 +149,18 @@ type app struct {
 // reach Umami before it gives up on them.
 const analyticsCloseTimeout = 5 * time.Second
 
-// close sends the page views still queued, within analyticsCloseTimeout, and
-// releases the database pool and the site directory. It is safe to call
-// without SITE_DIR, without Umami and without a database.
+// close lets the mails of the account page that were answered and have not left
+// yet finish, within closeWait, sends the page views still queued, within
+// analyticsCloseTimeout, and releases the database pool and the site directory.
+// It runs after the server stopped taking requests. It is safe to call without
+// SITE_DIR, without Umami and without a database.
 func (a *app) close() error {
 	var problems []error
+	if a.accountPage != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+		defer cancel()
+		problems = append(problems, a.accountPage.Wait(ctx))
+	}
 	if a.analytics != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), analyticsCloseTimeout)
 		defer cancel()
@@ -356,6 +368,7 @@ func newApp(cfg config, logger *slog.Logger) (*app, error) {
 	fail(a.buildAppOrigins())
 	fail(a.buildAccounts())
 	fail(a.buildContact())
+	fail(a.buildPageConfirmCORS())
 
 	cors, err := middleware.NewCORS(middleware.CORSConfig{
 		Origins: cfg.allowedOrigins,
@@ -440,7 +453,7 @@ func (a *app) handler() http.Handler {
 			a.protector.Middleware, a.sessions.Middleware)
 	}
 	a.mountAccounts(mux, route, checked)
-	a.mountAccountPage(mux, route)
+	a.mountAccountPage(mux, route, checked)
 	a.mountPasskeys(mux, route)
 	a.mountContact(mux)
 	a.mountDevices(mux, route, checked)
