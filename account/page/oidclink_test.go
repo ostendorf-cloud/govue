@@ -5,6 +5,7 @@ package page
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -444,11 +445,14 @@ func TestOIDCLinkFinish(t *testing.T) {
 
 		// The handler never reaches Link with an empty subject, whatever the
 		// provider verification lets through.
+		// The request carries a link login and a session, so only the empty
+		// subject can stop it.
 		w := httptest.NewRecorder()
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+		r.AddCookie(forgedCookie(map[string]any{"st": "fake-state", "lk": true}))
 
 		err := f.h.linkSession(t.Context(), w, r, oidc.Identity{})
-		if err == nil || f.links.callCount() != 0 {
+		if !errors.Is(err, errLinkNoSubject) || f.links.callCount() != 0 {
 			t.Errorf("empty subject: error %v, Link calls %d, want an error and no call", err, f.links.callCount())
 		}
 	})
