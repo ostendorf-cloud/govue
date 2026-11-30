@@ -4,6 +4,8 @@
 package page
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -486,6 +488,16 @@ func TestDelete_Tokens(t *testing.T) {
 
 	if hashOfA != hashDeleteToken(a) {
 		t.Error("the returned hash is not the hash of the token")
+	}
+
+	// Only a digest is stored, never the token or a prefix of it.
+	want := sha256.Sum256([]byte(deleteTokenDomain + a))
+	if hashOfA != TokenHash(want) {
+		t.Error("the stored value is not the SHA-256 of the domain and the token")
+	}
+
+	if bytes.Contains([]byte(a), hashOfA[:8]) {
+		t.Error("the stored value holds the token in clear")
 	}
 
 	// The domain separator keeps a revoke token from confirming a mail change.
