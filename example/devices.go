@@ -149,8 +149,10 @@ func mapLoginError(err error) error {
 // web app can end a lost phone.
 func (a *app) mountDevices(mux *http.ServeMux, route, checked func(http.Handler) http.Handler) {
 	mux.Handle("POST "+authPrefix+"/token", checked(a.devices.Issue()))
-	mux.Handle("POST "+authPrefix+"/token/rotate", route(a.devices.Rotate()))
-	mux.Handle("DELETE "+authPrefix+"/token", route(a.devices.SignOut()))
-	mux.Handle("GET "+authPrefix+"/devices", route(a.devices.List()))
-	mux.Handle("DELETE "+authPrefix+"/devices/{id}", route(a.devices.Revoke()))
+	// The library handlers read the session themselves, so liveOnly refuses
+	// the session of a queued account in front of them.
+	mux.Handle("POST "+authPrefix+"/token/rotate", route(a.liveOnly(a.devices.Rotate())))
+	mux.Handle("DELETE "+authPrefix+"/token", route(a.liveOnly(a.devices.SignOut())))
+	mux.Handle("GET "+authPrefix+"/devices", route(a.liveOnly(a.devices.List())))
+	mux.Handle("DELETE "+authPrefix+"/devices/{id}", route(a.liveOnly(a.devices.Revoke())))
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/ostendorf-cloud/govue/account"
 	"github.com/ostendorf-cloud/govue/account/accounttest"
 	"github.com/ostendorf-cloud/govue/account/page"
+	"github.com/ostendorf-cloud/govue/api"
 	"github.com/ostendorf-cloud/govue/internal/bearer"
 	"github.com/ostendorf-cloud/govue/middleware"
 	"github.com/ostendorf-cloud/govue/ratelimit"
@@ -105,20 +106,43 @@ func (a *app) buildAccounts() error {
 	return nil
 }
 
+// liveSession is the one lookup of the session on a request: the notes, the
+// account page, the passkeys and the device routes all go through it. A queued
+// account has no session. The deletion ended them, and one that survived a
+// failed EndAll answers like none, so the sign out is never the only guard.
+// The error is a session store that could not answer.
+func (a *app) liveSession(r *http.Request) (session.Session, bool, error) {
+	if err := session.ErrorFromContext(r.Context()); err != nil {
+		return session.Session{}, false, err
+	}
+	s, ok := session.FromContext(r.Context())
+	if !ok || a.accountStore.queued(s.Subject) {
+		return session.Session{}, false, nil
+	}
+
+	return s, true, nil
+}
+
+// liveOnly is the middleware of the library routes that read the session
+// themselves, the device routes of devicehttp. It answers 401 for the session
+// of a queued account before the handler runs, and passes everything else on,
+// a store outage included, for the handler to answer.
+func (a *app) liveOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s, has := session.FromContext(r.Context()); has && a.accountStore.queued(s.Subject) {
+			api.WriteError(w, r, api.Unauthenticated("log in first"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // currentIdentity is the account of the session on the request. The account
 // handlers and the account page share it.
 func (a *app) currentIdentity(r *http.Request) (account.Identity, bool, error) {
-	if err := session.ErrorFromContext(r.Context()); err != nil {
+	s, ok, err := a.liveSession(r)
+	if err != nil || !ok {
 		return account.Identity{}, false, err
-	}
-	s, ok := session.FromContext(r.Context())
-	if !ok {
-		return account.Identity{}, false, nil
-	}
-	// A queued account has no session: the deletion ended them, and a stray
-	// one answers like none.
-	if a.accountStore.queued(s.Subject) {
-		return account.Identity{}, false, nil
 	}
 
 	return account.Identity{ID: s.Subject, Login: s.Username}, true, nil

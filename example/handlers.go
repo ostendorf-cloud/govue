@@ -60,10 +60,10 @@ func (s *noteStore) add(subject, text string) note {
 // outage is never reported as a logged out user. The session is a cookie
 // session or a device session, and s.Subject is the account either way.
 func (a *app) requireSession(r *http.Request) (session.Session, error) {
-	if err := session.ErrorFromContext(r.Context()); err != nil {
+	s, ok, err := a.liveSession(r)
+	if err != nil {
 		return session.Session{}, api.Unavailable("session store is unavailable")
 	}
-	s, ok := session.FromContext(r.Context())
 	if !ok {
 		return session.Session{}, api.Unauthenticated("log in first")
 	}

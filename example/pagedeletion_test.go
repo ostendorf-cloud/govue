@@ -15,6 +15,8 @@ import (
 
 	"github.com/ostendorf-cloud/govue/account"
 	"github.com/ostendorf-cloud/govue/account/page"
+	"github.com/ostendorf-cloud/govue/api"
+	"github.com/ostendorf-cloud/govue/session"
 )
 
 const (
@@ -271,5 +273,119 @@ func TestAccountPageRunDeletions(t *testing.T) {
 	})
 	if w.Code != http.StatusCreated {
 		t.Errorf("signup with the freed login = %d, want 201", w.Code)
+	}
+}
+
+// failingSubjects is a session store whose EndAll fails: the deletion queues
+// the account and its sessions stay alive.
+type failingSubjects struct{ session.Store }
+
+func (failingSubjects) DeleteSubject(context.Context, string) error {
+	return errors.New("fake session store failure")
+}
+
+type failingDeviceSubjects struct{ session.DeviceStore }
+
+func (failingDeviceSubjects) DeleteSubject(context.Context, string, time.Time) error {
+	return errors.New("fake device store failure")
+}
+
+// A deletion whose EndAll fails leaves the sessions of the queued account
+// alive. Every path that reads a session refuses them: the notes, the account
+// page, the passkeys and the device routes, for the cookie and for a device
+// token.
+func TestAccountPageQueuedSessionRefusedWhenEndAllFails(t *testing.T) {
+	t.Parallel()
+	a, clock := newPasskeyApp(t, 100)
+
+	// The app's session manager, over stores that cannot end a subject. It is
+	// swapped in before the first session, and every later request reads it.
+	failing, err := session.New(session.Config{
+		Store:          failingSubjects{session.NewMemoryStore(a.cfg.now, maxSessions)},
+		AllowPlainHTTP: a.cfg.allowPlainHTTP,
+		Now:            a.cfg.now,
+		Devices:        session.DeviceConfig{Store: failingDeviceSubjects{session.NewMemoryDeviceStore(a.cfg.now, maxSessions)}},
+		OnBearerRefusal: func(w http.ResponseWriter, r *http.Request) {
+			api.WriteError(w, r, api.Unauthenticated("the token is not valid"))
+		},
+	})
+	if err != nil {
+		t.Fatalf("session.New: %v", err)
+	}
+
+	a.sessions = failing
+
+	cookie := enrol(t, a, clock, acctLogin, nil, "")
+	if cookie == nil {
+		t.Fatal("the account has no session")
+	}
+
+	rec, err := a.accountStore.FindByLogin(t.Context(), acctLogin)
+	if err != nil {
+		t.Fatalf("FindByLogin: %v", err)
+	}
+
+	device, _, err := a.sessions.IssueDevice(t.Context(), rec.ID, "phone", clock.Now())
+	if err != nil {
+		t.Fatalf("IssueDevice: %v", err)
+	}
+
+	bearer := "Bearer " + device
+	csrfToken := tokenOf(t, a, cookie)
+
+	// Each call carries the session of the account, a cookie or a token. live
+	// is the status before the deletion, zero where the route has no useful
+	// answer for a live account.
+	calls := []struct {
+		name string
+		call accountCall
+		live int
+	}{
+		{"notes", accountCall{method: http.MethodGet, path: "/notes", cookie: cookie}, http.StatusOK},
+		{"notes with a device token", accountCall{method: http.MethodGet, path: "/notes", authorization: bearer}, http.StatusOK},
+		{"account page info", accountCall{method: http.MethodGet, path: accountPrefix + "/info", cookie: cookie}, http.StatusOK},
+		{"passkey list", accountCall{method: http.MethodGet, path: passkeyPrefix, cookie: cookie}, http.StatusOK},
+		{"passkey register", accountCall{
+			method: http.MethodPost, path: passkeyPrefix + "/register/begin", cookie: cookie, token: csrfToken, body: map[string]any{},
+		}, http.StatusOK},
+		{"passkey delete", accountCall{
+			method: http.MethodPost, path: passkeyPrefix + "/delete", cookie: cookie, token: csrfToken, body: map[string]any{},
+		}, 0},
+		{"device list", accountCall{method: http.MethodGet, path: authPrefix + "/devices", cookie: cookie}, http.StatusOK},
+		{"device list with a device token", accountCall{method: http.MethodGet, path: authPrefix + "/devices", authorization: bearer}, http.StatusOK},
+		{"device revoke", accountCall{
+			method: http.MethodDelete, path: authPrefix + "/devices/unknown", cookie: cookie, token: csrfToken,
+		}, 0},
+		{"device rotate", accountCall{method: http.MethodPost, path: authPrefix + "/token/rotate", authorization: bearer, body: map[string]any{}}, 0},
+		{"device sign out", accountCall{method: http.MethodDelete, path: authPrefix + "/token", authorization: bearer}, 0},
+	}
+
+	for _, c := range calls {
+		if c.live == 0 {
+			continue
+		}
+
+		if w := a.serve(t, c.call); w.Code != c.live {
+			t.Fatalf("%s of a live account = %d %s, want %d", c.name, w.Code, w.Body.String(), c.live)
+		}
+	}
+
+	w := requestDeletion(t, a, cookie, acctPassword)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"sessions_ended":false`) {
+		t.Fatalf("deletion = %d %s, want 200 with sessions_ended false", w.Code, w.Body.String())
+	}
+
+	if !a.accountStore.queued(rec.ID) {
+		t.Fatal("the account is not queued")
+	}
+
+	for _, c := range calls {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			if w := a.serve(t, c.call); w.Code != http.StatusUnauthorized {
+				t.Errorf("%s of a queued account = %d %s, want 401", c.name, w.Code, w.Body.String())
+			}
+		})
 	}
 }

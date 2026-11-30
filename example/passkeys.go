@@ -44,10 +44,11 @@ func (a *app) buildPasskeys(accounts account.Store) error {
 		// session for the same Identity.
 		StartSession: a.startSession,
 		CurrentAccount: func(r *http.Request) (account.Identity, time.Time, bool, error) {
-			if err := session.ErrorFromContext(r.Context()); err != nil {
+			// The shared lookup, which also refuses a queued account.
+			s, ok, err := a.liveSession(r)
+			if err != nil {
 				return account.Identity{}, time.Time{}, false, err
 			}
-			s, ok := session.FromContext(r.Context())
 			// Passkeys work with the cookie session only. A device session
 			// of a native app cannot register one: the challenge cookie is
 			// host only and SameSite=Strict, and a passkey login starts a
