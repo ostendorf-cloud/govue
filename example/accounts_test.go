@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -29,6 +30,13 @@ const (
 func newAccountApp(t *testing.T, signup bool, authBurst int) (*app, *testClock) {
 	t.Helper()
 
+	return newLoggedAccountApp(t, signup, authBurst, &strings.Builder{})
+}
+
+// newLoggedAccountApp is newAccountApp with the log of the app written to w.
+func newLoggedAccountApp(t *testing.T, signup bool, authBurst int, w io.Writer) (*app, *testClock) {
+	t.Helper()
+
 	env := testEnv(t, 1000)
 	env["AUTH_RATE_LIMIT_BURST"] = strconv.Itoa(authBurst)
 	if signup {
@@ -41,7 +49,7 @@ func newAccountApp(t *testing.T, signup bool, authBurst int) (*app, *testClock) 
 	clock := &testClock{now: time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)}
 	cfg.now = clock.Now
 
-	a, err := newApp(cfg, logging.New(&strings.Builder{}, cfg.logLevel))
+	a, err := newApp(cfg, logging.New(w, cfg.logLevel))
 	if err != nil {
 		t.Fatalf("newApp: %v", err)
 	}

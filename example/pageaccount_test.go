@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/ostendorf-cloud/govue/account"
@@ -66,10 +67,17 @@ func TestAccountPageInfoOverHTTP(t *testing.T) {
 
 // The password route and the account page hold one limiter. Five wrong
 // passwords empty the budget under the key the page counts, and the sixth
-// attempt is refused before it derives anything.
+// attempt is refused before it derives anything. The page logs a warning when
+// it holds a limiter of its own, so the start of the app must log none.
 func TestAccountPageSharesTheWrongPasswordBudget(t *testing.T) {
 	t.Parallel()
-	a, clock := newAccountApp(t, true, 100)
+
+	var startLog strings.Builder
+	a, clock := newLoggedAccountApp(t, true, 100, &startLog)
+
+	if strings.Contains(startLog.String(), "wrong password budget") {
+		t.Errorf("the start of the app logged %q, want the account page on the shared limiter", startLog.String())
+	}
 
 	cookie := enrol(t, a, clock, acctLogin, nil, "")
 	if cookie == nil {
