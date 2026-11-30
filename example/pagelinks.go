@@ -59,9 +59,10 @@ func (m *memoryLinks) Link(_ context.Context, id, issuer, subject string) (bool,
 // account of the current session and start no session. Any other login, and a
 // request without a valid cookie, goes to the sign in.
 //
-// The cookie is read here into a writer that is thrown away, so the answer
-// carries one clearing cookie, not one per read: the chosen flow reads the
-// cookie again from the request, which still carries it.
+// The cookie is read here into a writer that is thrown away, so this read adds
+// no clearing cookie to the answer. The chosen flow reads the cookie again
+// from the request, which still carries it, and clears it itself. The link
+// finish reads it twice, so its answer may carry more than one clearing cookie.
 func (a *app) loginCallback(w http.ResponseWriter, r *http.Request) error {
 	var login oidc.Login
 	if err := a.loginCodec.ReadLoginCookie(discardWriter{}, r, &login); err == nil && login.Link {

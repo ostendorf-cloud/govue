@@ -663,8 +663,9 @@ mux.Handle("POST /api/v1/account/oidc/link", route(handlers.OIDCLink()))
 ```go
 func (a *app) callback(w http.ResponseWriter, r *http.Request) {
     var login oidc.Login
-    // The request still carries the cookie, so the chosen handlers read it again.
-    if err := codec.ReadLoginCookie(w, r, &login); err == nil && login.Link {
+    // The request still carries the cookie, so the chosen handlers read it again and clear it.
+    // discardWriter is a ResponseWriter that drops everything, so this read clears nothing.
+    if err := codec.ReadLoginCookie(discardWriter{}, r, &login); err == nil && login.Link {
         handlers.OIDCLinkHandlers().Callback().ServeHTTP(w, r)
 
         return
@@ -676,6 +677,10 @@ func (a *app) callback(w http.ResponseWriter, r *http.Request) {
 
 - The link handlers take the account from the session of the callback request, through
   `CurrentIdentity`. No session means no link. They start no session.
+- The finish reads the session on the provider's redirect back, which is a cross site
+  navigation. With `session.Config.SameSiteStrict` and a provider on another site the browser
+  withholds the session cookie, and every link ends in `?link=failed`. The link needs a Lax
+  session cookie, the default, or a provider on the same site.
 - A taken identity, no session and every provider failure end the same way: a redirect to the
   landing path with `?link=failed`, with no cause. Success redirects with `?link=done`.
 - A login whose cookie lacks `Link`, such as a cookie from before this field, still signs in.
