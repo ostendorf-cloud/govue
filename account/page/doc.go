@@ -1,0 +1,109 @@
+// Copyright 2026 Simon Ostendorf
+// SPDX-License-Identifier: Apache-2.0
+
+// Package page is the Go side of the account page: the routes behind the
+// controls of a signed in person, over interfaces the site implements. It owns
+// no schema.
+//
+// A control is on when its marker field of [Config] is set: Password for the
+// password form, Pending for the mail change, DeleteData for the deletion and
+// OIDC for the OIDC link. [New] refuses a control that is on and lacks a field
+// it needs, with an error that names the field. It never turns a control off
+// silently. [Handlers.Info] reports what is on.
+//
+// The password change is [account.Handlers.ChangePassword], mounted by the
+// site as before. The wrong password budget is shared by the routes that check
+// the current password: the site passes one [ratelimit.Limiter] to
+// [Config.AccountLimiter] and to [account.HandlerConfig.AccountLimiter], and
+// both count under [account.WrongPasswordKey]. A nil field gets a limiter that
+// belongs to the page alone, and the budget is then not shared. New logs a
+// warning when the password form is on and the limiter is private to the page.
+//
+// The package imports no session package. It takes a logger and never builds
+// one that writes: a nil [Config.Logger] discards.
+//
+// # The site's stores
+//
+// govue ships no SQL store. [Store] is the user store of the account page, next
+// to [account.Store], and [PendingStore] keeps the token of a mail change.
+// [MemoryStore] is the shipped PendingStore. It is per process, so a site with
+// several replicas implements the interface over its own database.
+//
+// Whoever signs in must treat an account with a queued deletion as unknown, on
+// every path: password and TOTP, passkey, OIDC, and the lookup of an existing
+// session. The schema below keeps the queue state in the account table of the
+// site, so one condition, deletion_due IS NULL, belongs in each of those
+// lookups.
+//
+// A schema for PostgreSQL. The account table is the site's. Only the new
+// columns are shown. Every hash is the 32 bytes of a [TokenHash].
+//
+//	ALTER TABLE accounts
+//	    ADD COLUMN deletion_hash          bytea UNIQUE CHECK (octet_length(deletion_hash) = 32),
+//	    ADD COLUMN deletion_due           timestamptz,
+//	    ADD COLUMN deletion_claimed_until timestamptz,
+//	    ADD CONSTRAINT deletion_hash_with_due CHECK ((deletion_hash IS NULL) = (deletion_due IS NULL));
+//	CREATE INDEX accounts_deletion_due ON accounts (deletion_due) WHERE deletion_due IS NOT NULL;
+//
+//	CREATE TABLE account_email_changes (
+//	    token_hash bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),
+//	    account_id text NOT NULL UNIQUE,
+//	    old_login  text NOT NULL,
+//	    new_login  text NOT NULL,
+//	    expires_at timestamptz NOT NULL
+//	);
+//	CREATE INDEX account_email_changes_expires ON account_email_changes (expires_at);
+//
+// The deletion hash and the due time are set together or not at all, so a
+// queue never exists without its token and a token never without its queue.
+// Each method is one statement, or one transaction where it says so:
+//
+//   - LoginTaken: SELECT EXISTS (SELECT 1 FROM accounts WHERE login = $1). It
+//     counts any account, the caller's own included. The mail change handler
+//     answers the own login case before it calls this.
+//   - SetLogin: UPDATE accounts SET login = $3 WHERE id = $1 AND login = $2
+//     AND deletion_due IS NULL. No row changed, or a unique violation on the
+//     login, is [ErrConflict]. Any other error is a store failure.
+//   - QueueDeletion: one statement, so a concurrent request cannot slip in
+//     between the write and the read:
+//     WITH queued AS (UPDATE accounts SET deletion_hash = $2, deletion_due = $3
+//     WHERE id = $1 AND deletion_due IS NULL RETURNING deletion_due)
+//     SELECT true, deletion_due FROM queued UNION ALL SELECT false,
+//     deletion_due FROM accounts WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM
+//     queued). The first row says queued true with the due time given. The
+//     second says queued false with the stored due time. No row at all means
+//     the account does not exist, and that is a store error, never queued
+//     false.
+//   - ClearDeletion: UPDATE accounts SET deletion_hash = NULL, deletion_due =
+//     NULL, deletion_claimed_until = NULL WHERE deletion_hash = $1 AND
+//     deletion_due > $2 RETURNING id. No row is [ErrNotFound].
+//   - ClaimDeletions: UPDATE accounts SET deletion_claimed_until = $3
+//     WHERE id IN (SELECT id FROM accounts WHERE deletion_due <= $1 AND
+//     (deletion_claimed_until IS NULL OR deletion_claimed_until <= $1) ORDER
+//     BY deletion_due LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING id. Here $1
+//     is now, $2 the limit and $3 now plus the lease, computed in Go.
+//   - DeleteAccount: in one transaction, remove the rows that belong to the
+//     account, the OIDC links and the session rows among them, and then the
+//     account itself with WHERE id = $1 AND deletion_due <= $2, or anonymise
+//     it. It acts only on an account that is still queued and due.
+//
+// The pending table is read and written in these statements:
+//
+//   - Put: one statement, INSERT INTO account_email_changes (token_hash,
+//     account_id, old_login, new_login, expires_at) VALUES (...) ON CONFLICT
+//     (account_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, old_login =
+//     EXCLUDED.old_login, new_login = EXCLUDED.new_login, expires_at =
+//     EXCLUDED.expires_at. A DELETE then an INSERT would hit the unique
+//     constraint of account_id when two Puts of one account run together.
+//   - Take: DELETE FROM account_email_changes WHERE token_hash = $1 AND
+//     expires_at > $2 RETURNING account_id, old_login, new_login, expires_at.
+//     The delete and the read are one step, so a token works once. No row is
+//     [ErrNotFound].
+//   - Drop: DELETE FROM account_email_changes WHERE account_id = $1.
+//
+// An index on expires_at lets a site delete expired rows with its own job. The
+// package starts none.
+//
+// This schema and these statements follow the PostgreSQL documentation. They
+// have not been run against a server.
+package page

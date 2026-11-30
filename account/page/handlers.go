@@ -1,0 +1,166 @@
+// Copyright 2026 Simon Ostendorf
+// SPDX-License-Identifier: Apache-2.0
+
+package page
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+
+	"github.com/ostendorf-cloud/govue/account"
+	"github.com/ostendorf-cloud/govue/api"
+	"github.com/ostendorf-cloud/govue/ratelimit"
+)
+
+// Handlers are the JSON handlers of the account page, one method per route.
+// Build them with [New]. They are safe for concurrent use.
+type Handlers struct {
+	accounts *account.Service
+	current  func(r *http.Request) (account.Identity, bool, error)
+	cross    *http.CrossOriginProtection
+
+	// limiter is the wrong password budget, shared or private to the page.
+	limiter *ratelimit.Limiter
+
+	// The controls that are on.
+	password bool
+	email    bool
+	deletion bool
+	links    OIDCLinks
+}
+
+// New validates cfg and returns the handlers. It names every problem at once,
+// each with the field it concerns, and never turns a control off to get past
+// one. A nil [Config.AccountLimiter] gets [DefaultAccountLimiter]. New logs a
+// warning when the password form is on and that limiter is private to the
+// page, since the password change then spends no part of its budget.
+func New(cfg Config) (*Handlers, error) {
+	list := cfg.validate()
+
+	cross := http.NewCrossOriginProtection()
+	for i, origin := range cfg.TrustedOrigins {
+		// A refused origin is not shown, and the error of AddTrustedOrigin,
+		// which quotes it, is not wrapped: it may hold a credential.
+		if cross.AddTrustedOrigin(origin) != nil {
+			list = append(list, fmt.Sprintf("Config.TrustedOrigins entry %d must be scheme://host[:port] "+
+				"without a path, a query or a fragment (the value is not shown)", i+1))
+		}
+	}
+
+	if len(list) > 0 {
+		errs := make([]error, len(list))
+		for i, text := range list {
+			errs[i] = errors.New(text)
+		}
+
+		return nil, fmt.Errorf("page: invalid config: %w", errors.Join(errs...))
+	}
+
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+
+	limiter := cfg.AccountLimiter
+	if limiter == nil {
+		limiter = DefaultAccountLimiter()
+
+		if cfg.Password {
+			logger.Warn("page: the wrong password budget is private to the page, " +
+				"pass one limiter to Config.AccountLimiter and account.HandlerConfig.AccountLimiter to share it")
+		}
+	}
+
+	h := &Handlers{
+		accounts: cfg.Accounts,
+		current:  cfg.CurrentIdentity,
+		cross:    cross,
+		limiter:  limiter,
+		password: cfg.Password,
+		email:    cfg.Pending != nil,
+		deletion: cfg.DeleteData != nil,
+	}
+	if cfg.OIDC != nil {
+		h.links = cfg.OIDC.Links
+	}
+
+	return h, nil
+}
+
+// route wraps fn so that it answers for method only, after the origin check.
+// A safe method passes the origin check, so a GET route is open to any caller
+// that the session and CORS layers of the site let through.
+func (h *Handlers) route(method string, fn api.HandlerFunc) http.Handler {
+	return api.Handle(func(w http.ResponseWriter, r *http.Request) error {
+		if r.Method != method {
+			w.Header().Set("Allow", method)
+
+			return api.New(http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+		if err := h.cross.Check(r); err != nil {
+			return api.PermissionDenied("cross origin request refused").WithCause(err)
+		}
+
+		return fn(w, r)
+	})
+}
+
+// oidcInfo is the OIDC part of [Handlers.Info].
+type oidcInfo struct {
+	Enabled bool `json:"enabled"`
+	Linked  bool `json:"linked"`
+}
+
+// infoResponse is the body of [Handlers.Info].
+type infoResponse struct {
+	Login       string   `json:"login"`
+	Password    bool     `json:"password"`
+	HasPassword bool     `json:"has_password"`
+	Email       bool     `json:"email"`
+	Delete      bool     `json:"delete"`
+	OIDC        oidcInfo `json:"oidc"`
+}
+
+// Info answers GET with what the account page offers the signed in account:
+// the login, which controls the site turned on (password, email, delete, oidc),
+// whether the account has a password hash and whether it has a linked OIDC
+// identity. It answers 401 without a session. The answer holds no secret and
+// is never cached.
+//
+// A control that is off reports false, and an account without a password hash
+// reports has_password false, so the page shows no control that needs one.
+func (h *Handlers) Info() http.Handler {
+	return h.route(http.MethodGet, func(w http.ResponseWriter, r *http.Request) error {
+		id, ok, err := h.current(r)
+		if err != nil {
+			return api.Unavailable("session store is unavailable").WithCause(err)
+		}
+		if !ok {
+			return api.Unauthenticated("log in first")
+		}
+
+		has, err := h.accounts.HasPassword(r.Context(), id)
+		if err != nil {
+			return api.Internal(fmt.Errorf("page: check for a password: %w", err))
+		}
+
+		out := infoResponse{
+			Login:       id.Login,
+			Password:    h.password,
+			HasPassword: has,
+			Email:       h.email,
+			Delete:      h.deletion,
+			OIDC:        oidcInfo{Enabled: h.links != nil},
+		}
+		if h.links != nil {
+			out.OIDC.Linked, err = h.links.Linked(r.Context(), id.ID)
+			if err != nil {
+				return api.Internal(fmt.Errorf("page: check for a linked identity: %w", err))
+			}
+		}
+
+		return api.Write(w, http.StatusOK, out)
+	})
+}

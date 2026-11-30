@@ -140,8 +140,8 @@ now.
   - `Service.EndSessions(ctx, id)`: the existing `ServiceConfig.EndSessions` call with its
     timeout, returning the callback error as it is. It does not return
     `ErrSessionsNotEnded`, whose text says "password changed". `page` wraps a failure in its own
-    `page.ErrSessionsNotEnded`, whose text says the deletion is queued and ending the sessions
-    failed. The existing error stays as it is.
+    `page.ErrSessionsNotEnded`, whose text says the change stands and ending the sessions
+    failed. It serves the deletion and its revocation alike. The existing error stays as it is.
   - `WrongPasswordKey(id string) string`: the one limiter key for wrong passwords, see
     "Password and rate limit".
   - `account.HandlerConfig.AccountLimiter`, see "Password and rate limit".
@@ -157,7 +157,9 @@ The site's stores:
 type TokenHash [32]byte
 
 type Store interface {
-    // LoginTaken reports whether another account holds the login.
+    // LoginTaken reports whether any account holds the login, the caller's own included.
+    // It takes no id, so the mail change handler answers the case of the caller's own login
+    // before it calls this.
     LoginTaken(ctx context.Context, login string) (bool, error)
     // SetLogin is a compare and set. It answers page.ErrConflict for an oldLogin that changed,
     // a taken newLogin and a queued account. Any other error is a store failure.
@@ -549,7 +551,8 @@ removed, err := page.RunDeletions(ctx, page.JobConfig{Store: s, DeleteData: f})
   `Take` has already deleted the token.
 - A failure of step 3 follows the rule of the other routes: the answer is 200 with
   `sessions_ended` false, the log holds the cause by type and the wrapped error is
-  `page.ErrSessionsNotEnded`. The revocation stands and cannot be retried, since the token is
+  `page.ErrSessionsNotEnded`, the one sentinel of the deletion too, whose text only says that
+  the change stands. The revocation stands and cannot be retried, since the token is
   used. The residue is named: a session that survived two failures lives until the person
   changes the password, which ends every session. The revoke page says so, see "Vue side".
 - The removal job is one function, `page.RunDeletions(ctx, JobConfig) (removed int, err error)`.

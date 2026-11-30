@@ -230,6 +230,10 @@ repeated here.
   key of the wrong password budget, and `HandlerConfig.AccountLimiter` applies it to
   `ChangePassword`: peek before the derivation, take only after a wrong password, nil is off.
   `oidc.Login.Link` (cookie `lk`, omitted when false) marks a link login, a zero value a sign in.
+- `account/page` is the account page of a signed in account. A control is on when its marker
+  field is set, and `New` names every missing field of an enabled control, never a silent off.
+  It imports `account` and never `session`. `AccountLimiter` is the one value the site also
+  passes to `account.HandlerConfig.AccountLimiter`. So far `Info` is its one route.
 - `passkey` holds WebAuthn passkeys next to the password and TOTP login: `Config`, the five
   method `Store`, the single use `ChallengeStore` with a bounded in memory default, and the JSON
   handlers. It imports `account` for `Identity` only and never `session`. Its `StartSession` has
