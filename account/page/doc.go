@@ -58,14 +58,22 @@
 // queue never exists without its token and a token never without its queue.
 // Each method is one statement, or one transaction where it says so:
 //
-//   - LoginTaken: SELECT EXISTS (SELECT 1 FROM accounts WHERE login = $1).
+//   - LoginTaken: SELECT EXISTS (SELECT 1 FROM accounts WHERE login = $1). It
+//     counts any account, the caller's own included. The mail change handler
+//     answers the own login case before it calls this.
 //   - SetLogin: UPDATE accounts SET login = $3 WHERE id = $1 AND login = $2
 //     AND deletion_due IS NULL. No row changed, or a unique violation on the
 //     login, is [ErrConflict]. Any other error is a store failure.
-//   - QueueDeletion: UPDATE accounts SET deletion_hash = $2, deletion_due = $3
-//     WHERE id = $1 AND deletion_due IS NULL. One row changed is queued true
-//     with the due time given. No row changed is queued false, and the stored
-//     due time is read with a SELECT of deletion_due.
+//   - QueueDeletion: one statement, so a concurrent request cannot slip in
+//     between the write and the read:
+//     WITH queued AS (UPDATE accounts SET deletion_hash = $2, deletion_due = $3
+//     WHERE id = $1 AND deletion_due IS NULL RETURNING deletion_due)
+//     SELECT true, deletion_due FROM queued UNION ALL SELECT false,
+//     deletion_due FROM accounts WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM
+//     queued). The first row says queued true with the due time given. The
+//     second says queued false with the stored due time. No row at all means
+//     the account does not exist, and that is a store error, never queued
+//     false.
 //   - ClearDeletion: UPDATE accounts SET deletion_hash = NULL, deletion_due =
 //     NULL, deletion_claimed_until = NULL WHERE deletion_hash = $1 AND
 //     deletion_due > $2 RETURNING id. No row is [ErrNotFound].
@@ -81,8 +89,12 @@
 //
 // The pending table is read and written in these statements:
 //
-//   - Put: in one transaction, DELETE FROM account_email_changes WHERE
-//     account_id = $1, then INSERT the record.
+//   - Put: one statement, INSERT INTO account_email_changes (token_hash,
+//     account_id, old_login, new_login, expires_at) VALUES (...) ON CONFLICT
+//     (account_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, old_login =
+//     EXCLUDED.old_login, new_login = EXCLUDED.new_login, expires_at =
+//     EXCLUDED.expires_at. A DELETE then an INSERT would hit the unique
+//     constraint of account_id when two Puts of one account run together.
 //   - Take: DELETE FROM account_email_changes WHERE token_hash = $1 AND
 //     expires_at > $2 RETURNING account_id, old_login, new_login, expires_at.
 //     The delete and the read are one step, so a token works once. No row is

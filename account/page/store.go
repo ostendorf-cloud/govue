@@ -25,10 +25,10 @@ var ErrNotFound = errors.New("page: not found")
 var ErrConflict = errors.New("page: conflict")
 
 // ErrSessionsNotEnded is what the deletion and its revocation wrap when the
-// change stands and ending the sessions of the account failed. The text says
-// the deletion is queued and ending the sessions failed. The cause is the
-// callback's error, which goes to the log and never to the client.
-var ErrSessionsNotEnded = errors.New("page: deletion queued, ending the sessions failed")
+// change stands and ending the sessions of the account failed. The text is
+// neutral, since the queue of a deletion and its revocation both use it. The
+// cause is the callback's error, which goes to the log and never to the client.
+var ErrSessionsNotEnded = errors.New("page: the change stands, ending the sessions failed")
 
 // Store is what the account page needs from the site's user store, next to
 // [account.Store]. The six methods serve the mail change and the deletion.
@@ -37,7 +37,9 @@ var ErrSessionsNotEnded = errors.New("page: deletion queued, ending the sessions
 // called. Every method must be safe for concurrent use, and an error text must
 // not carry a login or a token, because the handlers log by type only.
 type Store interface {
-	// LoginTaken reports whether another account holds the login.
+	// LoginTaken reports whether any account holds the login, the caller's own
+	// included, since it takes no id. The mail change handler answers the case
+	// of the caller's own login before it calls this.
 	LoginTaken(ctx context.Context, login string) (bool, error)
 
 	// SetLogin is a compare and set. It answers [ErrConflict] for an oldLogin
