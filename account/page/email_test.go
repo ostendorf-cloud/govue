@@ -1069,6 +1069,71 @@ type senderFunc func(ctx context.Context, m mail.Message) error
 
 func (f senderFunc) Send(ctx context.Context, m mail.Message) error { return f(ctx, m) }
 
+// A queued account is unknown to FindByLogin, whose session may still be alive.
+// The request is refused like a wrong password, and a change that was pending
+// before the queueing is refused by SetLogin with ErrConflict.
+func TestEmail_QueuedAccount(t *testing.T) {
+	t.Parallel()
+
+	// queue makes the session of the fixture hold a login the store no longer
+	// knows, which is what a queued account looks like to VerifyPassword.
+	queue := func(fx *mailFixture) {
+		gone := account.Identity{ID: fx.id.ID, Login: "queued-" + fx.id.Login}
+		fx.h.current = func(*http.Request) (account.Identity, bool, error) { return gone, true, nil }
+	}
+
+	t.Run("the request answers 403 and sends nothing", func(t *testing.T) {
+		t.Parallel()
+
+		fx := newMailFixture(t, wide)
+		queue(fx)
+
+		w := fx.email(fixPassword, fixNew)
+		if w.Code != http.StatusForbidden || code(t, w) != account.CodeInvalidCredentials {
+			t.Fatalf("answer = %d %q, want 403 %q", w.Code, code(t, w), account.CodeInvalidCredentials)
+		}
+
+		fx.wait()
+
+		if n := len(fx.sender.messages()); n != 0 {
+			t.Errorf("%d mails, want none", n)
+		}
+
+		if n := fx.store.lookupCount(); n != 0 {
+			t.Errorf("%d address lookups, want none before the password check passed", n)
+		}
+	})
+
+	t.Run("a pending change answers token_invalid when SetLogin refuses it", func(t *testing.T) {
+		t.Parallel()
+
+		fx := newMailFixture(t, wide)
+		token := fx.requestAndToken(fixNew)
+
+		// The deletion was queued after the request: SetLogin finds no row.
+		fx.store.setErr = ErrConflict
+
+		w := fx.confirm(token)
+		if w.Code != http.StatusBadRequest || code(t, w) != CodeTokenInvalid {
+			t.Fatalf("answer = %d %q, want 400 %q", w.Code, code(t, w), CodeTokenInvalid)
+		}
+
+		if calls := fx.store.setCalls(); len(calls) != 1 || calls[0].id != fx.id.ID || calls[0].oldLogin != fx.id.Login {
+			t.Errorf("SetLogin calls = %+v, want one for the stored account and its old login", calls)
+		}
+
+		fx.wait()
+
+		if n := len(fx.mails("notice")); n != 0 {
+			t.Errorf("%d notices, want none for a change that did not happen", n)
+		}
+
+		if fx.changes.count() != 0 {
+			t.Error("Changed ran for a refused change")
+		}
+	})
+}
+
 func TestEmail_Ceiling(t *testing.T) {
 	t.Parallel()
 
