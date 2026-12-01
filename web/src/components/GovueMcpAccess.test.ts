@@ -468,18 +468,17 @@ describe('GovueMcpAccess', () => {
       expect(screen.getByText('Expired')).toBeVisible()
     })
 
-    it('waits for the nearest expiry again after the tokens change', async () => {
-      const { rerender } = setup({ tokens: [SOON], maxTokens: 1 })
-      const later: McpToken = { ...SOON, id: 'tok-later', expires: '2026-12-01T13:00:00Z' }
+    it('starts waiting for a token that arrives after the mount', async () => {
+      const { rerender } = setup({ tokens: [], maxTokens: 1 })
+      expect(vi.getTimerCount()).toBe(0)
 
-      await rerender({ tokens: [later] })
+      await rerender({ tokens: [SOON] })
+      expect(screen.getByText('Active')).toBeVisible()
       vi.advanceTimersByTime(61_000)
       await nextTick()
-      expect(screen.getByText('Active')).toBeVisible()
 
-      vi.advanceTimersByTime(60 * 60_000)
-      await nextTick()
       expect(screen.getByText('Expired')).toBeVisible()
+      expect(screen.queryByText(/You have reached the limit/)).toBeNull()
     })
 
     it('starts no timer without a live token and leaves none behind', () => {
