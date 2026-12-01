@@ -3821,6 +3821,38 @@ tool, no rule body and no list of scopes. Issue 294 is the origin.
   subject, never a secret or a hash, because the guard has neither after the mint. A nil
   recorder gives a hook that fails every call, and so does a token with no id or no owner, with
   `ErrInvalid`, because an entry that names nobody accounts for nothing.
+- Refused tokens. `Config.OnRefusal` is an optional hook, `func(r *http.Request, f Refusal) error`,
+  for the product's audit row of a token that was looked up and refused (issue 325). `Refusal`
+  holds the reason, one of the fixed strings `unknown`, `revoked` and `expired`, and the token id.
+  The id is empty for an unknown token, because the store found nothing to name. A token that is
+  revoked and expired is reported as revoked. A missing header, a secret of the wrong shape, a
+  store error and a row without id or owner are not reported: no token was judged. The guard
+  stores nothing, the product writes the row.
+  - The hook never receives the secret or its hash. The request is a copy without the
+    `Authorization` and `Proxy-Authorization` headers and without the body, and the guard does
+    not touch the original.
+  - Order. The hook runs after the store lookup and before the failed attempt budget is spent.
+    So a revoked token used from an address with an empty budget is still recorded, and the
+    record never depends on the answer. The price is that a client can run the hook once per
+    request with an unknown secret, as it can cost one lookup per request. A product that writes
+    a row per call bounds that itself.
+  - Same work for every reason. The hook runs inside the request, so its run time is part of the
+    response time, and work that depends on the reason would tell a client which reason applied.
+    This is the timing rule of the guard: no refusal tells a revoked token from an unknown one.
+    The hook does the same work for `unknown`, `revoked` and `expired`, for example it hands the
+    `Refusal` to a bounded queue that every reason passes through, and a worker writes the rows.
+    A product that wants fewer `unknown` rows filters them later, outside the request, for
+    example when the queue is drained.
+  - The answer is the same bytes for every reason and for every hook outcome. The hook returns
+    nothing the guard acts on. An error is logged. A panic is recovered, `http.ErrAbortHandler`
+    included, and logged by its type, because the value can hold anything the hook touched.
+  - The hook is synchronous, so the client waits for it. Its context carries the values of the
+    request, a deadline of two seconds and no cancellation, so the record is written when the
+    client has gone. A hook that honours its context returns within the deadline. One that
+    ignores it holds the request, and the goroutine of the connection, for as long as it blocks,
+    so it must be fast and must not wait on a lock or a slow queue.
+  - The token owner is not in `Refusal`. The product has the id and reads the owner from its own
+    table, which keeps the payload to what the guard knows for certain.
 
 Not in the package: the MCP protocol and its transport, the tools, the per account budget of
 grants, the migration of an existing token table and switching calbridge to it. Each follows
