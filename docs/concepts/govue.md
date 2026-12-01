@@ -3858,6 +3858,9 @@ Not in the package: the MCP protocol and its transport, the tools, the per accou
 grants, the migration of an existing token table and switching calbridge to it. Each follows
 as the product's own change.
 
+[MCP access and the account settings page](mcp-access.md) covers the anonymous mode for an app
+without accounts and the shared component that mints a token in the account settings.
+
 ### Component behaviour
 
 - Where behaviour is genuinely hard, a modal's focus trap, a dropdown, a combobox, adopting a
