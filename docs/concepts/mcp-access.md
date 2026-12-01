@@ -282,11 +282,16 @@ draft. The document is final once this pull request is merged.
 | `revoke.busy` | Revoking the token | Das Token wird widerrufen | same |
 | `connect.title` | Connect a client | Client verbinden | same |
 | `connect.intro` | Add this block to the client configuration and replace the placeholder with your token. | Füge diesen Block der Client-Konfiguration hinzu und ersetze den Platzhalter durch dein Token. | Fügen Sie diesen Block der Client-Konfiguration hinzu und ersetzen Sie den Platzhalter durch Ihr Token. |
+| `connect.client` | Client | Client | same |
+| `connect.envHint` | This block reads the token from the environment variable {name}. Set it to your token. | Dieser Block liest das Token aus der Umgebungsvariable {name}. Setze sie auf dein Token. | Dieser Block liest das Token aus der Umgebungsvariable {name}. Setzen Sie sie auf Ihr Token. |
 | `connect.copy` | Copy configuration | Konfiguration kopieren | same |
 | `connect.copied` | Configuration copied | Konfiguration kopiert | same |
 | `problem.failed` | The request failed. Try again. | Die Anfrage ist fehlgeschlagen. Versuche es erneut. | Die Anfrage ist fehlgeschlagen. Versuchen Sie es erneut. |
 | `problem.rateLimited` | Too many requests. Wait a moment and try again. | Zu viele Anfragen. Warte einen Moment und versuche es erneut. | Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut. |
 
+- `connect.intro` fits only a block that holds the placeholder inline, the command line one.
+  The other three blocks read the token from `MCP_TOKEN`, so the component shows `connect.envHint`
+  with the variable name above them. `connect.client` labels the selector of the client.
 - The `problem.*` texts are generic fallbacks. Whether the account error mapping fits is for
   the component issue to check.
 
