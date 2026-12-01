@@ -34,7 +34,12 @@ type hookCall struct {
 	// written names what the response already held when the hook was called,
 	// and is empty while nothing was written. It is set only when the spy has
 	// a recorder.
-	written     string
+	written string
+	// tracked is how many addresses the failed attempt budget tracked, and
+	// budgetLeft whether the budget of the key still allowed an attempt, when
+	// the hook was called. Both are set only when the spy has a budget.
+	tracked     int
+	budgetLeft  bool
 	deadline    time.Time
 	hasDeadline bool
 	ctxErr      error
@@ -51,6 +56,10 @@ type spy struct {
 	// rec is the recorder of the request in flight, when a test sets one. The
 	// hook runs on the goroutine of the request, so it may read it.
 	rec *httptest.ResponseRecorder
+	// budget is the failed attempt budget of the guard, and budgetKey the key
+	// the test sends from. Peek and Len spend nothing, so the hook may read it.
+	budget    *ratelimit.Limiter
+	budgetKey string
 }
 
 // written reports what rec holds. Nothing is written while the status is the
@@ -93,6 +102,10 @@ func (s *spy) hook(r *http.Request, f mcpauth.Refusal) error {
 	if s.rec != nil {
 		c.written = written(s.rec)
 	}
+	if s.budget != nil {
+		c.tracked = s.budget.Len()
+		c.budgetLeft, _ = s.budget.Peek(s.budgetKey)
+	}
 	s.calls = append(s.calls, c)
 	if s.act != nil {
 		return s.act(r)
@@ -102,12 +115,12 @@ func (s *spy) hook(r *http.Request, f mcpauth.Refusal) error {
 
 // newHookWorld is a world whose guard reports to a spy. act is what the hook
 // does after it recorded the call.
-func newHookWorld(t *testing.T, act func(r *http.Request) error) (*world, *spy) {
+func newHookWorld(t *testing.T, act func(r *http.Request) error, opts ...option) (*world, *spy) {
 	t.Helper()
 	s := &spy{t: t, act: act}
 	var w *world
 	s.lookups = func() int { return w.store.lookups }
-	w = newWorld(t, func(c *mcpauth.Config) { c.OnRefusal = s.hook })
+	w = newWorld(t, append([]option{func(c *mcpauth.Config) { c.OnRefusal = s.hook }}, opts...)...)
 	return w, s
 }
 
@@ -375,11 +388,16 @@ func TestMiddleware_RefusalHookNeverChangesTheAnswer(t *testing.T) {
 	}
 }
 
-func TestMiddleware_RefusalHookRunsAfterTheLookupAndBeforeTheRefusalIsWritten(t *testing.T) {
+func TestMiddleware_RefusalHookRunsAfterTheLookupBeforeTheBudgetAndBeforeTheRefusalIsWritten(t *testing.T) {
 	t.Parallel()
-	w, s := newHookWorld(t, nil)
+	// The budget is three per address, on a fixed clock so it never refills.
+	// The fourth and fifth refusals are 429.
+	budget := ratelimit.New(3, time.Minute, 100)
+	budget.Now = func() time.Time { return testNow }
+	w, s := newHookWorld(t, nil, func(c *mcpauth.Config) { c.FailedAttempts = budget })
+	s.budget = budget
+	s.budgetKey = "192.0.2.1"
 
-	// The budget is three per address. The fourth and fifth refusals are 429.
 	want := []int{401, 401, 401, 429, 429}
 	for i, status := range want {
 		rec := httptest.NewRecorder()
@@ -400,6 +418,20 @@ func TestMiddleware_RefusalHookRunsAfterTheLookupAndBeforeTheRefusalIsWritten(t 
 		if c.written != "" {
 			t.Errorf("call %d (%d): the response already held %s, want nothing, so the hook runs before the refusal is written", i, want[i], c.written)
 		}
+		// Take spends the budget of this attempt. At hook time only the i
+		// earlier attempts are spent, so the last attempt that is still
+		// allowed sees a budget that allows it, and the first 429 sees none.
+		if wantLeft := i < 3; c.budgetLeft != wantLeft {
+			t.Errorf("call %d (%d): the budget allowed another attempt = %v, want %v, so the hook runs before the budget is spent", i, want[i], c.budgetLeft, wantLeft)
+		}
+	}
+	// Take creates the bucket of an address on its first attempt, so a hook
+	// that ran before it sees no tracked address.
+	if got := s.calls[0].tracked; got != 0 {
+		t.Errorf("first call: %d addresses tracked, want 0, so the hook runs before the budget is spent", got)
+	}
+	if got := budget.Len(); got != 1 {
+		t.Errorf("after the requests: %d addresses tracked, want 1", got)
 	}
 }
 
