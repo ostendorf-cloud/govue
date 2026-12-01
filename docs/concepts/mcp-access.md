@@ -22,7 +22,8 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 - `mcpauth` states what the anonymous mode is, what limits it has and what it never allows.
 - One shared Vue component shows the MCP details and mints and revokes tokens.
 - The component follows the secret rules of this document and has a test for each.
-- Every text exists in German, formal German and English, in light and in dark mode.
+- Every text exists in German, formal German and English. The component works in light and in
+  dark mode.
 - A client configuration example lives in one place, and a test pins it to the endpoint.
 - Every app with an MCP endpoint, or a plan for one, has a named mode in this document.
 
@@ -57,7 +58,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 
 ### Anonymous mode
 
-- It is new code in `mcpauth`, or in a package next to it. The first follow-up issue decides.
+- It is new code. Open question 2 decides whether it lives in `mcpauth` or in a package next to it.
 - The guard cannot be reused with a fixed fake owner, for two reasons.
   - `authenticate` in `mcpauth/middleware.go` demands a bearer secret of the right shape and a
     store hit. A request with no token always gets 401, whatever owner a store would invent.
