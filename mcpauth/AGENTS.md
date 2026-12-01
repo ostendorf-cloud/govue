@@ -10,8 +10,8 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
 - No session, no cookie, no CSRF. A bearer token is never a cookie.
 - A new exported name needs a reason in the pull request. The surface is `Config`, `Guard`,
   `New`, `Token`, `Scope`, `Store`, `Recorder`, `AuditEntry`, `Audit`, `FromContext`,
-  `Refusal`, `RefusalReason` with `ReasonUnknown`, `ReasonRevoked` and `ReasonExpired`,
-  `ErrNotFound` and `ErrInvalid`.
+  `Refusal`, `RefusalReason` with `ReasonUnknown`, `ReasonRevoked`, `ReasonExpired` and
+  `ReasonBlocked`, `ErrNotFound` and `ErrInvalid`.
 
 ## Constraints
 
@@ -23,22 +23,35 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
 - The store sees a hash, never the secret. The guard never logs a secret, a hash or a header.
 - Every failed token check gives the same 401 bytes. A new refusal must not tell a revoked token
   from an unknown one, by body, header or timing of a lookup.
-- A failure spends from the client address budget after the store lookup. The budget turns a 401
-  into a 429 and limits the noise: an empty budget still costs a lookup and a correct secret
-  still passes. Never describe it as a limit on guesses. A valid token never spends from it.
-- The Origin check runs before the token is read and spends nothing.
+- The failure budget of the client address is peeked at before the token is read. An empty
+  budget gives the 429 without a store lookup, whatever the request carries, and a valid token
+  from that address waits for the refill. Owner decision of 2026-12-01, it replaces the one of
+  2026-11-30. A blocked request spends nothing, so it never pushes the refill out.
+- A failure spends one unit from the budget after the store lookup. The budget turns a 401 into
+  a 429 and limits the noise and the lookups of an address that is already blocked. Never
+  describe it as a limit on guesses. A valid token never spends from it. Take still answers 429
+  when a concurrent request took the last unit between the peek and the spend.
+- The Origin check runs before the budget is peeked at and spends nothing.
 - An error of `New` names the field and never quotes a value.
 - `Config.OnRefusal` is called once for a token that was looked up and refused: unknown, revoked
   or expired, revoked first. It runs after the lookup, before the failure budget and before the
-  refusal is written. It never changes the answer: its error is logged, its panic is recovered
-  and logged by type, and the answer equals the answer without a hook.
+  refusal is written. It is also called once for every blocked request, with `ReasonBlocked`,
+  before the 429 is written. No lookup ran for it. It never changes the answer: its error is
+  logged, its panic is recovered and logged by type, and the answer equals the answer without a
+  hook.
 - The hook is synchronous, so its run time is part of the response time. Its work must not depend
   on the reason, in line with the timing rule above. Docs and examples show a bounded queue every
-  reason passes through, never a filter on a reason inside the hook.
+  reason passes through, never a filter on a reason inside the hook. The blocked path skips the
+  lookup by design, so its response time is shorter. The rule means the same work in the hook for
+  every reason, never equal run time of the whole request. Say so plainly, never claim equal
+  time.
+- A product must not write one audit row per blocked request. A blocked client can make the hook
+  run once per request with any content. A product filters `ReasonBlocked` and `ReasonUnknown`,
+  which have no token id, at the drain, outside the request.
 - The hook never gets the secret or the hash. Its request is a copy without `Authorization`,
   `Proxy-Authorization` and the body, its context has a deadline and no cancellation, and
-  `TokenID` is empty for an unknown token. Never add a field that carries either value, and
-  never pass the original request.
+  `TokenID` is empty for an unknown and for a blocked request. Never add a field that carries
+  either value, and never pass the original request.
 - `Audit` returns the recorder's own error. The product rolls its change back on it. It refuses a
   nil recorder and, with `ErrInvalid`, a token with no ID or owner, and records nothing.
 

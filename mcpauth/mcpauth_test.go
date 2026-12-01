@@ -415,10 +415,15 @@ func TestMiddleware_FailedAttemptsAreLimitedPerClientAddress(t *testing.T) {
 			got.status, got.header.Get("Retry-After"))
 	}
 
-	// A valid token spends nothing, so a person is not locked out by an
-	// address that guesses.
-	if got := w.do(bearer(secret), nil, "192.0.2.1:1000"); got.status != http.StatusOK {
-		t.Errorf("a valid token after the limit: status = %d, want 200", got.status)
+	// An address with an empty budget is refused before the lookup, a valid
+	// token included. The wait ends when the budget refills, see
+	// TestMiddleware_ABlockedClientCostsNoLookup.
+	lookups := w.store.lookups
+	if got := w.do(bearer(secret), nil, "192.0.2.1:1000"); got.status != http.StatusTooManyRequests {
+		t.Errorf("a valid token after the limit: status = %d, want 429", got.status)
+	}
+	if w.store.lookups != lookups {
+		t.Errorf("a blocked address cost %d lookups, want 0", w.store.lookups-lookups)
 	}
 	// Another address has its own budget.
 	if got := w.do(bearer("tst_"+strings.Repeat("B", 43)), nil, "192.0.2.2:1000"); got.status != http.StatusUnauthorized {

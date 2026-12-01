@@ -16,9 +16,9 @@ import (
 // context. A hook that ignores it holds the request for as long as it blocks.
 const refusalTimeout = 2 * time.Second
 
-// RefusalReason says why the guard refused a token whose shape was valid and
-// whose hash it looked up. The values are fixed, so an application may store
-// or switch on them.
+// RefusalReason says why the guard refused a request that carried or could
+// carry a token. The values are fixed, so an application may store or switch
+// on them.
 type RefusalReason string
 
 const (
@@ -29,6 +29,11 @@ const (
 	ReasonRevoked RefusalReason = "revoked"
 	// ReasonExpired means the token was found, is not revoked and has expired.
 	ReasonExpired RefusalReason = "expired"
+	// ReasonBlocked means the failed attempt budget of the client address was
+	// empty, so the guard refused the request with a 429 before it read the
+	// token and did not look anything up. The request may carry no token, a
+	// malformed one or a valid one, and the guard does not know which.
+	ReasonBlocked RefusalReason = "blocked"
 )
 
 // Refusal describes one refused token for Config.OnRefusal. It holds no
@@ -38,7 +43,7 @@ type Refusal struct {
 	// Reason is one of the Reason constants.
 	Reason RefusalReason
 	// TokenID is the id of the token the store found. It is empty for
-	// ReasonUnknown, because there is no token to name.
+	// ReasonUnknown and ReasonBlocked, because there is no token to name.
 	TokenID string
 }
 

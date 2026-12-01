@@ -18,17 +18,21 @@
 //
 //  1. A request with an Origin header that is not on the list gets 403. A
 //     request with no Origin header is not from a browser page and passes.
-//  2. A request with no usable token gets one 401. A missing header, a second
+//  2. A client address whose failure budget is empty gets 429 before the
+//     token is read. The guard peeks at the budget, spends nothing and looks
+//     nothing up, so a blocked address costs no store lookup. A valid token
+//     from it is refused too, until the budget refills. Config.OnRefusal sees
+//     the request with ReasonBlocked and cannot change the answer.
+//  3. A request with no usable token gets one 401. A missing header, a second
 //     Authorization header, a malformed secret, an unknown, a revoked and an
-//     expired token are the same bytes. Every such failure spends from the
-//     budget of the client address, and an empty budget gives 429. The budget
-//     is spent after the store lookup. An address with an empty budget still
-//     costs one lookup per request, and a correct secret from it still passes.
-//     The budget turns a 401 into a 429 and limits the noise. The 256 bit
-//     secret is what protects a token. Config.OnRefusal sees an unknown, a
-//     revoked and an expired token between the lookup and the budget, and
-//     cannot change the answer.
-//  3. A valid token spends from its own call budget, if one is set, and an
+//     expired token are the same bytes. Every such failure spends one unit
+//     from the budget of the client address, after the store lookup, and a
+//     valid token spends none. Config.OnRefusal sees an unknown, a revoked and
+//     an expired token between the lookup and the spend, and cannot change
+//     the answer. The budget limits the noise and the lookups of one address
+//     once it is empty. It is no limit on guesses: the 256 bit secret is what
+//     protects a token.
+//  4. A valid token spends from its own call budget, if one is set, and an
 //     empty budget gives 429. Nothing else is limited here.
 //
 // The handler behind it reads the token with FromContext, checks its scope
@@ -36,15 +40,21 @@
 // is not a 401: the token is fine and the product says what it may not do.
 //
 // A refused token is recorded through Config.OnRefusal. The hook gets a
-// Refusal with the reason (ReasonUnknown, ReasonRevoked or ReasonExpired) and
-// the token id when the store found the token, and a copy of the request
-// without its Authorization header and body. It never gets the secret or its
-// hash. The guard calls it synchronously, once per refused token, so it must
-// be fast and must do the same work for every reason, because its run time is
-// part of the response time. Its error is logged and its panic is recovered,
-// and neither changes the answer, which is the same for every reason. The
-// product stores the record. A missing header, a malformed secret and a store
-// error are not refused tokens and are not reported.
+// Refusal with the reason (ReasonUnknown, ReasonRevoked, ReasonExpired or
+// ReasonBlocked) and the token id when the store found the token, and a copy
+// of the request without its Authorization header and body. It never gets the
+// secret or its hash. The guard calls it synchronously, once per refused
+// token and once per blocked request, so it must be fast and must do the same
+// work for every reason, because its run time is part of the response time.
+// A blocked request skips the lookup by design, so the guard itself takes a
+// different time for it, and the same work in the hook is all the rule asks
+// for. Its error is logged and its panic is recovered, and neither changes
+// the answer, which is the same 401 for every token reason and the same 429
+// as any other empty budget gives. The product stores the record, and never
+// one row per blocked request: it filters ReasonBlocked and ReasonUnknown,
+// which have no token id, when it drains its queue. A missing header, a
+// malformed secret and a store error are not refused tokens and are not
+// reported, unless the address was blocked.
 //
 // The package imports no session, no CSRF protector and no cookie. A bearer
 // token is never a cookie, so the CSRF check has nothing to do on this
@@ -150,13 +160,12 @@ type Config struct {
 	// secret scanner recognise one. It is 1 to 16 letters, digits and
 	// underscores.
 	Prefix string
-	// FailedAttempts is the failure budget per client address. A failed token
-	// check spends from it after the store lookup, and an empty budget turns
-	// the 401 into a 429. It does not limit guesses or lookups: an address
-	// with an empty budget still costs one lookup per request, and a correct
-	// secret from it still passes. It limits the noise, and the 256 bit
-	// secret is what protects a token. Required. A valid token spends
-	// nothing from it.
+	// FailedAttempts is the failure budget per client address. The guard
+	// peeks at it before it reads the token: an address with an empty budget
+	// gets a 429 without a store lookup, and a valid token from it is refused
+	// until the budget refills. A failed token check spends one unit after
+	// the store lookup. A valid token spends nothing. It does not limit
+	// guesses, the 256 bit secret is what protects a token. Required.
 	FailedAttempts *ratelimit.Limiter
 	// ClientIP resolves the address FailedAttempts keys on. Nil trusts no
 	// proxy, so a product behind a reverse proxy must set it, otherwise
@@ -176,23 +185,32 @@ type Config struct {
 	// includes read passes its own rule.
 	Covers func(held, need Scope) bool
 	// OnRefusal is called once for every token the guard refuses after the
-	// store lookup: unknown, revoked and expired. Nil sets no hook and the
-	// guard behaves as without one. A request with no usable header, a secret
-	// of the wrong shape, a store error and a row without id or owner are not
-	// reported, because no token was found or judged.
+	// store lookup: unknown, revoked and expired. It is also called once for
+	// every request from an address with an empty failure budget, with
+	// ReasonBlocked and no token id, because the guard answers it before it
+	// reads the token. Nil sets no hook and the guard behaves as without one.
+	// A request with no usable header, a secret of the wrong shape, a store
+	// error and a row without id or owner are not reported, unless the
+	// address was blocked, because no token was found or judged.
 	//
-	// The hook runs before the failed attempt budget is spent and before the
-	// refusal is written, so it is called also for an address with an empty
-	// budget. A client can make it run once per request with an unknown
-	// secret, so a product that writes a row per call bounds that itself.
+	// For a looked up token the hook runs after the lookup, before the failed
+	// attempt budget is spent and before the refusal is written. For a blocked
+	// request it runs before the 429 is written and no lookup has happened.
+	// A client can make it run once per request with an unknown secret, and
+	// a blocked client once per request with any content, so a product never
+	// writes a row per call. It bounds that itself and filters ReasonBlocked
+	// and ReasonUnknown, which have no token id, when the queue is drained.
 	//
 	// The hook runs inside the request, so its run time is part of the
-	// response time. Its work must not depend on the reason, or the response
-	// time tells a client which reason applied. Do the same work for every
-	// reason, for example hand the Refusal to a bounded queue that every
-	// reason passes through and write the rows from a worker. A product that
-	// wants fewer rows for ReasonUnknown filters them later, outside the
-	// request, for example when the queue is drained.
+	// response time. Its work must not depend on the reason: do the same work
+	// for every reason, for example hand the Refusal to a bounded queue that
+	// every reason passes through and write the rows from a worker. The guard
+	// skips the lookup for a blocked request by design, so the whole response
+	// time of a blocked request is shorter than that of a looked up token.
+	// The same work in the hook is what the rule asks for, not equal run time.
+	// A product that switches on the reason gets the value ReasonBlocked.
+	// A product that wants fewer rows for ReasonUnknown filters them later,
+	// outside the request, for example when the queue is drained.
 	//
 	// The request is a copy without the Authorization and Proxy-Authorization
 	// headers and without a body, and the hook must treat it as read only. Its
