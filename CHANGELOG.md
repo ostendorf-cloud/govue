@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.14.0](https://github.com/ostendorf-cloud/govue/compare/v0.13.0...v0.14.0) (2026-12-01)
+
+### Features
+
+- **mcpauth:** report refused tokens to an audit hook ([#329](https://github.com/ostendorf-cloud/govue/pull/329))
+
 ## [v0.13.0](https://github.com/ostendorf-cloud/govue/compare/v0.12.0...v0.13.0) (2026-11-30)
 
 ### Features
