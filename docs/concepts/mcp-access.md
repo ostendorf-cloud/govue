@@ -54,7 +54,8 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 
 - An app with data per owner always runs token mode. A shared endpoint cannot tell owners apart.
 - An app with accounts and public data still runs token mode for every tool that is not public.
-- Token mode is `mcpauth` as it stands. The guard rules in `mcpauth/AGENTS.md` do not change.
+- Token mode is `mcpauth` as it stands. The guard rules in `mcpauth/AGENTS.md` do not change,
+  except as open question 10 decides.
 
 ### Anonymous mode
 
@@ -183,7 +184,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - `tokens`: id, name, scope, created, expires and revoked per token. This is the token status.
   - `maxTokens`: the live token limit. calbridge holds up to 25.
   - `replace`: a mint revokes the live token. wishlist holds one live token and works this way.
-    See question 9.
+    `maxTokens` is ignored in replace mode, so `mint.limit` never blocks the form. See question 9.
   - `lifetimes`: the lifetimes in days the app allows.
   - `secret`: the one time secret, set by the app after a mint, otherwise empty.
   - `headingLevel`: the heading level of the title, as on the account sections.
@@ -203,7 +204,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - Mint form: `mint.title` and the fields `mint.name`, `mint.scope` and `mint.lifetime`, the
     lifetime options as `mint.days`, and the button `mint.submit`.
     - With `busy` set to `'mint'` the form is disabled and `mint.busy` shows in a live region.
-    - At `maxTokens` live tokens `mint.limit` replaces the form.
+    - At `maxTokens` live tokens `mint.limit` replaces the form, except in replace mode.
     - In replace mode with a live token, `mint.replace` shows under the form.
   - Secret panel, after a mint while `secret` is set: `secret.title`, the read only field, the
     warning `secret.warning` and the button `secret.copy`, then the status `secret.copied`.
@@ -231,8 +232,9 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 - Keyboard use is complete. Every control is a button or a field with a label. Touch targets are
   44px. Focus moves to the secret after a mint and back to the list after a revoke.
 - Tests pin each visible and hidden state, as the account page tests do:
-  - no tokens, some tokens, the limit reached, a busy call and a problem.
-  - the secret shown, copied and hidden.
+  - no tokens, some tokens, the limit reached, replace mode with a live token, a busy call and a
+    problem.
+  - the secret shown, copied, hidden and a copy that failed with `copyFailed`.
   - each state in German, formal German and English.
 
 ### The texts of the component
