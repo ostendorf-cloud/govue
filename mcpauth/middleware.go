@@ -39,12 +39,23 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// An address with an empty failure budget is refused before the token
+		// is read, so it costs no store lookup. Peek spends nothing: a blocked
+		// request does not push the refill out, and a valid token from this
+		// address waits for the budget like every other request.
+		key := clientip.Key(g.clientIP.Resolve(r))
+		if allowed, wait := g.failures.Peek(key); !allowed {
+			g.report(r, Refusal{Reason: ReasonBlocked})
+			api.WriteError(w, r, api.TooManyRequests(wait))
+			return
+		}
+
 		token, ok := g.authenticate(r)
 		if !ok {
 			// A failure, a store error included, costs the client address.
-			// The lookup has already run, so an empty budget only turns the
-			// 401 into a 429, and it says nothing about the token either way.
-			if allowed, wait := g.failures.Take(clientip.Key(g.clientIP.Resolve(r))); !allowed {
+			// Peek passed, but a concurrent request can take the last unit
+			// before this one does, and then the 401 becomes a 429.
+			if allowed, wait := g.failures.Take(key); !allowed {
 				api.WriteError(w, r, api.TooManyRequests(wait))
 				return
 			}

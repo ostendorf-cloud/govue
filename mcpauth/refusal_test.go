@@ -412,15 +412,26 @@ func TestMiddleware_RefusalHookRunsAfterTheLookupBeforeTheBudgetAndBeforeTheRefu
 		t.Fatalf("the hook ran %d times, want %d, also once the budget is empty", len(s.calls), len(want))
 	}
 	for i, c := range s.calls {
-		if c.lookups != i+1 {
-			t.Errorf("call %d (%d): %d lookups had run, want %d, so the hook follows the lookup", i, want[i], c.lookups, i+1)
+		// The first three attempts are looked up and refused as unknown, so the
+		// hook follows the lookup. The last two come from an address with an empty
+		// budget and are blocked, so no further lookup runs for them.
+		wantLookups, wantReason := i+1, mcpauth.ReasonUnknown
+		if want[i] == http.StatusTooManyRequests {
+			wantLookups, wantReason = 3, mcpauth.ReasonBlocked
+		}
+		if c.lookups != wantLookups {
+			t.Errorf("call %d (%d): %d lookups had run, want %d, so the hook follows the lookup and a blocked request adds none", i, want[i], c.lookups, wantLookups)
+		}
+		if c.refusal.Reason != wantReason || c.refusal.TokenID != "" {
+			t.Errorf("call %d (%d): refusal = %+v, want reason %q and no token id", i, want[i], c.refusal, wantReason)
 		}
 		if c.written != "" {
 			t.Errorf("call %d (%d): the response already held %s, want nothing, so the hook runs before the refusal is written", i, want[i], c.written)
 		}
 		// Take spends the budget of this attempt. At hook time only the i
 		// earlier attempts are spent, so the last attempt that is still
-		// allowed sees a budget that allows it, and the first 429 sees none.
+		// allowed sees a budget that allows it, and the first blocked request
+		// sees none.
 		if wantLeft := i < 3; c.budgetLeft != wantLeft {
 			t.Errorf("call %d (%d): the budget allowed another attempt = %v, want %v, so the hook runs before the budget is spent", i, want[i], c.budgetLeft, wantLeft)
 		}
