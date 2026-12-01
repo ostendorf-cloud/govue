@@ -181,6 +181,17 @@ export type {
   McpClientBlockId,
   McpTokenSource,
 } from './components/mcpClientBlocks'
+// The MCP section of an account settings page: no client, no request, the secret a prop.
+export { default as GovueMcpAccess } from './components/GovueMcpAccess.vue'
+export type {
+  McpBusy,
+  McpMint,
+  McpProblem,
+  McpScope,
+  McpToken,
+  McpTokenStatus,
+  McpTool,
+} from './components/mcpAccess'
 export { default as GovueLegalPage } from './components/GovueLegalPage.vue'
 export { default as GovueLoginForm } from './components/GovueLoginForm.vue'
 export { default as GovueNav } from './components/GovueNav.vue'
