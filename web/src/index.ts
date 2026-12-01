@@ -171,6 +171,7 @@ export {
   MCP_ENDPOINT_SLOT,
   MCP_TOKEN_PLACEHOLDER,
   MCP_TOKEN_SLOT,
+  MCP_TOKEN_VARIABLE,
   mcpClientBlocks,
   renderMcpClientBlock,
 } from './components/mcpClientBlocks'

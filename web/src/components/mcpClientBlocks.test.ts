@@ -97,6 +97,18 @@ describe('mcpClientBlocks', () => {
     }
   })
 
+  it('quotes the endpoint of the command line block, so a query stays one word', () => {
+    const block = mcpClientBlocks.find((candidate) => candidate.id === 'claude-code-cli')
+    if (block === undefined) throw new Error('no command line block')
+    const query = 'https://app.example/mcp?a=1&b=2'
+    const quoted = ["'", query, "'"].join('')
+
+    const rendered = renderMcpClientBlock(block, query)
+
+    expect(rendered.split(quoted).length).toBe(2)
+    expect(rendered.split(query).length).toBe(2)
+  })
+
   it('writes the token placeholder for the token slot and takes no secret', () => {
     const inline = mcpClientBlocks.filter((block) => block.tokenSource === 'inline')
 

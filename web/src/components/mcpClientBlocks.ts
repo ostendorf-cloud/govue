@@ -50,7 +50,10 @@ export interface McpClientBlock {
   readonly language: McpBlockLanguage
   /** Where the token comes from, which decides how the block holds its placeholder. */
   readonly tokenSource: McpTokenSource
-  /** The text with the `{endpoint}` slot and, for an inline block, the `{token}` slot. */
+  /**
+   * The text with the `{endpoint}` slot and, where the block shows the placeholder in
+   * text, the `{token}` slot. An inline block and the comment line of the Codex block do.
+   */
   readonly template: string
 }
 
@@ -58,6 +61,8 @@ export interface McpClientBlock {
  * Claude Code, command line.
  * Source: https://code.claude.com/docs/en/mcp, read 2026-12-01.
  * The page gives `claude mcp add --transport http <name> <url> --header "Name: Value"`.
+ * The endpoint stands in single quotes, so `&`, `?`, `$` and a backtick stay literal.
+ * Only a single quote inside the endpoint would end the quote early.
  */
 const claudeCodeCli: McpClientBlock = {
   id: 'claude-code-cli',
@@ -66,7 +71,7 @@ const claudeCodeCli: McpClientBlock = {
   language: 'shell',
   tokenSource: 'inline',
   template: [
-    'claude mcp add --transport http app-name {endpoint} \\',
+    "claude mcp add --transport http app-name '{endpoint}' \\",
     '  --header "Authorization: Bearer {token}"',
   ].join('\n'),
 }
