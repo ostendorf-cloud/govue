@@ -37,9 +37,9 @@ function tokenShapes(text: string): string[] {
 /** blockProblems is the whole contract of one rendered block, as a list of failures. */
 function blockProblems(block: McpClientBlock, rendered: string): string[] {
   const problems: string[] = []
-  if (!rendered.includes(endpoint)) problems.push('endpoint missing')
-  const withoutEndpoint = rendered.split(endpoint).join('')
-  if (/https?:\/\//.test(withoutEndpoint)) {
+  const parts = rendered.split(endpoint)
+  if (parts.length < 2) problems.push('endpoint missing')
+  if (/https?:\/\//.test(parts.join(''))) {
     problems.push('another host is written in')
   }
   if (rendered.includes(MCP_ENDPOINT_SLOT) || rendered.includes(MCP_TOKEN_SLOT)) {
@@ -90,10 +90,10 @@ describe('mcpClientBlocks', () => {
     for (const block of mcpClientBlocks) {
       const rendered = renderMcpClientBlock(block, awkward)
 
-      expect(rendered).toContain(awkward)
-      expect(rendered.split(awkward).length - 1).toBe(
-        block.template.split(MCP_ENDPOINT_SLOT).length - 1,
-      )
+      const copies = rendered.split(awkward).length - 1
+
+      expect(copies).toBeGreaterThan(0)
+      expect(copies).toBe(block.template.split(MCP_ENDPOINT_SLOT).length - 1)
     }
   })
 
