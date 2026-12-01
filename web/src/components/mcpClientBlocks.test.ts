@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   MCP_ENDPOINT_SLOT,
-  MCP_TOKEN_INPUT_ID,
   MCP_TOKEN_PLACEHOLDER,
   MCP_TOKEN_SLOT,
   MCP_TOKEN_VARIABLE,
@@ -39,7 +38,8 @@ function tokenShapes(text: string): string[] {
 function blockProblems(block: McpClientBlock, rendered: string): string[] {
   const problems: string[] = []
   if (!rendered.includes(endpoint)) problems.push('endpoint missing')
-  if (rendered.split(endpoint).join('').match(/https?:\/\//)) {
+  const withoutEndpoint = rendered.split(endpoint).join('')
+  if (/https?:\/\//.test(withoutEndpoint)) {
     problems.push('another host is written in')
   }
   if (rendered.includes(MCP_ENDPOINT_SLOT) || rendered.includes(MCP_TOKEN_SLOT)) {
@@ -50,9 +50,6 @@ function blockProblems(block: McpClientBlock, rendered: string): string[] {
   }
   if (block.tokenSource === 'env' && !rendered.includes(MCP_TOKEN_VARIABLE)) {
     problems.push('token variable missing')
-  }
-  if (block.tokenSource === 'prompt' && !rendered.includes('${input:' + MCP_TOKEN_INPUT_ID + '}')) {
-    problems.push('token input missing')
   }
   for (const shape of tokenShapes(rendered)) problems.push(shape)
   return problems
@@ -80,6 +77,12 @@ describe('mcpClientBlocks', () => {
       expect(block.template.split(MCP_ENDPOINT_SLOT).join('')).not.toMatch(/https?:\/\//)
     },
   )
+
+  it('uses no editor input variable, which a portable file does not support', () => {
+    for (const block of mcpClientBlocks) {
+      expect(block.template).not.toContain('${input:')
+    }
+  })
 
   it('keeps an endpoint with replacement patterns and slot names unchanged', () => {
     const awkward = 'https://app.example/mcp?a=$&b=$1&c={token}&d={endpoint}'
@@ -118,7 +121,8 @@ describe('the token check', () => {
   })
 
   it('catches a token planted in a rendered block', () => {
-    const block = mcpClientBlocks[0]!
+    const block = mcpClientBlocks.find((candidate) => candidate.tokenSource === 'inline')
+    if (block === undefined) throw new Error('no block with an inline token')
     const leaked = renderMcpClientBlock(block, endpoint).replace(
       MCP_TOKEN_PLACEHOLDER,
       'ghp' + '_' + 'a1B2c3D4e5F6g7H8'.repeat(2),
@@ -131,7 +135,6 @@ describe('the token check', () => {
   it('accepts the placeholder and the variable references', () => {
     expect(tokenShapes('Bearer <your token>')).toEqual([])
     expect(tokenShapes('Bearer ${MCP_TOKEN}')).toEqual([])
-    expect(tokenShapes('Bearer ${input:mcp-token}')).toEqual([])
   })
 })
 

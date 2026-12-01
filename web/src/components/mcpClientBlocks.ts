@@ -8,8 +8,8 @@
  * Each block is data: a template with two named slots, `{endpoint}` and `{token}`.
  * `renderMcpClientBlock` fills the endpoint and writes the fixed token placeholder.
  * Nothing here takes a secret, and a block never holds one (decision 5). A client that
- * reads the token from an environment variable or an input prompt uses the form its
- * documentation shows, with a variable name as the placeholder, never a value.
+ * reads the token from an environment variable uses the form its documentation shows,
+ * with a variable name as the placeholder, never a value.
  *
  * Only a client whose field names an official page confirms has a block. The sources
  * and the date they were read stand above each block. The blocks are assembled from
@@ -32,11 +32,8 @@ export const MCP_TOKEN_PLACEHOLDER = '<your token>'
  */
 export const MCP_TOKEN_VARIABLE = 'MCP_TOKEN'
 
-/** The input id of a block that prompts for the token. It is a name, never a value. */
-export const MCP_TOKEN_INPUT_ID = 'mcp-token'
-
-/** How a block gets the token: written in place, from the environment or from a prompt. */
-export type McpTokenSource = 'inline' | 'env' | 'prompt'
+/** How a block gets the token: written in place or from the environment. */
+export type McpTokenSource = 'inline' | 'env'
 
 /** The language of a block, for the display of the text. */
 export type McpBlockLanguage = 'json' | 'toml' | 'shell'
@@ -102,35 +99,29 @@ const claudeCodeFile: McpClientBlock = {
 }
 
 /**
- * Visual Studio Code.
- * Sources, read 2026-12-01:
- * - https://code.visualstudio.com/docs/agents/reference/mcp-configuration
- * The page documents `servers`, and per server `type` (`http` for Streamable HTTP),
- * `url` and `headers`, and `inputs` with the type `promptString`, referenced as
- * `${input:<id>}`. It labels this editor managed format as the deprecated local harness.
+ * Visual Studio Code, Copilot harness, portable format.
+ * Source: https://code.visualstudio.com/docs/agents/reference/mcp-configuration, read 2026-12-01.
+ * The page documents the portable `mcpServers` format for the Copilot harness in two
+ * files, `.mcp.json` at the workspace root and `~/.copilot/mcp-config.json`. Both use a
+ * top level `mcpServers` object with `type` (`http` for Streamable HTTP), `url` and
+ * `headers`. `${NAME}` references work in header values, and input variables do not.
+ * The page does not say that the editor managed client reads these files. It labels the
+ * `servers` format of `.vscode/mcp.json` as the deprecated local harness.
  */
 const vscode: McpClientBlock = {
   id: 'vscode',
-  name: 'Visual Studio Code',
-  target: '.vscode/mcp.json',
+  name: 'Visual Studio Code (Copilot)',
+  target: '~/.copilot/mcp-config.json',
   language: 'json',
-  tokenSource: 'prompt',
+  tokenSource: 'env',
   template: [
     '{',
-    '  "inputs": [',
-    '    {',
-    '      "type": "promptString",',
-    '      "id": "' + MCP_TOKEN_INPUT_ID + '",',
-    '      "description": "MCP token",',
-    '      "password": true',
-    '    }',
-    '  ],',
-    '  "servers": {',
+    '  "mcpServers": {',
     '    "app-name": {',
     '      "type": "http",',
     '      "url": "{endpoint}",',
     '      "headers": {',
-    '        "Authorization": "Bearer ${input:' + MCP_TOKEN_INPUT_ID + '}"',
+    '        "Authorization": "Bearer ${' + MCP_TOKEN_VARIABLE + '}"',
     '      }',
     '    }',
     '  }',
