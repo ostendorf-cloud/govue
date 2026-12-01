@@ -15,10 +15,6 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   no client configuration in the app.
 - An agent calls faster and more often than a person, so a limit sized for a browser is too
   loose for an MCP endpoint.
-- Decision of the owner, 2026-12-01, during the review of wishlist pull request 109:
-  - "An app with user accounts shows the MCP details in the account settings (endpoint, tools,
-    scopes, how to connect a client) and lets the user mint a token there."
-  - "An app without user accounts serves MCP without a token."
 
 ## Goals
 
@@ -40,6 +36,13 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 - No audit of anonymous calls per caller. There is no identity to audit.
 
 ## Approach
+
+### Starting point
+
+- Decision of the owner, 2026-12-01, during the review of wishlist pull request 109:
+  - "An app with user accounts shows the MCP details in the account settings (endpoint, tools,
+    scopes, how to connect a client) and lets the user mint a token there."
+  - "An app without user accounts serves MCP without a token."
 
 ### Modes
 
@@ -100,7 +103,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 - One JSON-RPC message per request. A JSON-RPC array gets 400.
   - qarr and wishlist both refuse it, because the budget counts requests and an array runs
     every message in it.
-- A body cap. wishlist caps the body at 64 KiB and answers 413 above it. qarr's source does
+- A body cap. wishlist caps the body at 64 KiB and answers 413 above it. qarr's source
   names no cap in the files read, so the value here is wishlist's, as a proposal.
 - A request that opens a stream gets 400. wishlist refuses `subscriptions/listen` for this.
 - A deadline per call. Neither ADR names one, so this is a proposal. A slow call holds a
@@ -122,6 +125,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 | --- | --- | --- |
 | burnlink | yes, `POST /api/v1/secrets` and `open` | `docs/concepts/burnlink.md` |
 | ostendorf.tech | yes, contact form with proof of work | its web routes |
+| ostendorf.dev | not yet, contact form planned with proof of work | `docs/concepts/ostendorf-dev.md` |
 | wishlist | yes, guests reserve and comment | `AGENTS.md` (`GuestStore`) |
 | qarr | no accounts. Creating codes is a compute call | `README.md` |
 | more.ostendorf.link | no, read only `GET /contact.vcf` | its routes |
@@ -141,6 +145,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 | cve-notifier | yes | no mention found | token if ever |
 | burnlink | no (assumption) | no mention found | anonymous, read only, if ever |
 | ostendorf.tech | no | no mention found | anonymous, read only, if ever |
+| ostendorf.dev | no, concept says no login | no mention found | anonymous, read only, if ever |
 | more.ostendorf.link | no | no mention found | anonymous, read only, if ever |
 | simon-ostendorf.de | no | no mention found | anonymous, unverified |
 | cv | none found | no mention found | anonymous, read only, unverified |
@@ -325,8 +330,9 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 
 ## Related
 
-- [govue](govue.md): "MCP endpoint guard", "Peek before lookup in mcpauth" (decided 2026-11-30,
-  not relevant here because anonymous mode has no lookup).
+- [govue](govue.md): "MCP endpoint guard" and the open question "Whether `mcpauth` skips the
+  store lookup when the failure budget of an address is empty" (decided 2026-11-30, not
+  relevant here because anonymous mode has no lookup).
 - [Account page](account-page.md): the page the component sits beside.
 
 ## Follow-up issues
