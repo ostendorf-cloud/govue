@@ -378,7 +378,7 @@ reason.
 ## Related
 
 - [govue](govue.md): "MCP endpoint guard" and the open question "Whether `mcpauth` skips the
-  store lookup when the failure budget of an address is empty" (decided 2026-11-30, not
+  store lookup when the failure budget of an address is empty" (decided 2026-12-01, not
   relevant here because anonymous mode has no lookup).
 - [Account page](account-page.md): the page the component sits beside.
 
