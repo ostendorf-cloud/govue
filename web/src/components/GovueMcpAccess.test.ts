@@ -489,6 +489,16 @@ describe('GovueMcpAccess', () => {
       expect(emitted().mint).toBeUndefined()
     })
 
+    it('drops the refusal once the person types a name', async () => {
+      const { user } = setup()
+
+      await user.click(screen.getByRole('button', { name: 'Create token' }))
+      expect(screen.getByText('Please fill in this field.')).toBeVisible()
+      await user.type(screen.getByLabelText(/^Name/), 'C')
+
+      expect(screen.queryByText('Please fill in this field.')).toBeNull()
+    })
+
     it('sends nothing while a call runs', () => {
       setup({ busy: 'mint' })
 

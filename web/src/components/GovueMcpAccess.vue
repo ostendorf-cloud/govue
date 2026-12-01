@@ -193,6 +193,11 @@ function daysText(days: number): string {
   return days === 1 ? t('govue.mcp.mint.days.one') : t('govue.mcp.mint.days.many', { n: days })
 }
 
+// The refusal describes the empty field. Once the person types, it is stale.
+watch(name, () => {
+  nameError.value = undefined
+})
+
 const minting = computed(() => props.busy === 'mint')
 const canMint = computed(() => scope.value !== '' && lifetime.value !== undefined)
 
