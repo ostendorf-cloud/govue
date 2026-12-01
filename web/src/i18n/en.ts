@@ -335,6 +335,75 @@ const en: MessageTree = {
         generic: 'Something went wrong. Please try again.',
       },
     },
+    mcp: {
+      title: 'MCP access',
+      intro:
+        'Connect an AI client to your account over MCP. A token acts as you, so keep it private.',
+      endpoint: {
+        label: 'Endpoint',
+        copy: 'Copy endpoint',
+        copied: 'Endpoint copied',
+      },
+      tools: {
+        title: 'Tools',
+      },
+      scopes: {
+        title: 'Scopes',
+      },
+      tokens: {
+        title: 'Tokens',
+        empty: 'No token yet.',
+        created: 'Created {date}',
+        expires: 'Expires {date}',
+        status: {
+          active: 'Active',
+          expired: 'Expired',
+          revoked: 'Revoked',
+        },
+      },
+      mint: {
+        title: 'Create a token',
+        name: 'Name',
+        scope: 'Scope',
+        lifetime: 'Lifetime',
+        days: {
+          one: '1 day',
+          many: '{n} days',
+        },
+        submit: 'Create token',
+        busy: 'Creating the token',
+        limit: 'You have reached the limit of {n} tokens. Revoke one to create another.',
+      },
+      secret: {
+        title: 'Your new token',
+        warning: 'Copy it now. It is shown once and cannot be read again.',
+        copy: 'Copy token',
+        copied: 'Token copied',
+        done: 'I have copied it',
+      },
+      copyFailed: 'Copying failed. Select the text and copy it by hand.',
+      revoke: {
+        submit: 'Revoke',
+        dialogTitle: 'Revoke this token?',
+        dialogMessage: 'Clients that use {name} stop working at once. This cannot be undone.',
+        confirm: 'Revoke token',
+        busy: 'Revoking the token',
+      },
+      connect: {
+        title: 'Connect a client',
+        intro:
+          'Add this block to the client configuration and replace the placeholder with your token.',
+        client: 'Client',
+        envHint:
+          'This block reads the token from the environment variable {name}. Set it to your token.',
+        copy: 'Copy configuration',
+        copied: 'Configuration copied',
+      },
+      problem: {
+        failed: 'The request failed. Try again.',
+        rateLimited: 'Too many requests. Wait a moment and try again.',
+      },
+    },
   },
 }
 

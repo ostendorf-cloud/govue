@@ -98,10 +98,11 @@ const INFORMAL_PRONOUN = /(^|[^\p{L}])(du|dein\p{L}*|dir|dich)(?=$|[^\p{L}])/iu
 /**
  * The informal imperatives the German catalogue uses. A formal text has none.
  * Case sensitive: "Versuche" and "Stimme" with a capital are nouns, so only
- * the other verbs count at the start of a sentence.
+ * the other verbs count at the start of a sentence. "Versuche es" is the one
+ * capital form that is a verb, as in "Versuche es erneut."
  */
 const INFORMAL_IMPERATIVE =
-  /(^|[^\p{L}])(versuche|prüfe|lade|melde|fülle|nutze|stimme|bewahre|füge|gib|warte|sende|schreibe|Prüfe|Lade|Melde|Fülle|Nutze|Bewahre|Füge|Gib|Warte|Sende|Schreibe)(?=$|[^\p{L}])/u
+  /(^|[^\p{L}])(versuche|prüfe|lade|melde|fülle|nutze|stimme|bewahre|füge|gib|warte|sende|schreibe|kopiere|markiere|widerrufe|ersetze|Prüfe|Lade|Melde|Fülle|Nutze|Bewahre|Füge|Gib|Warte|Sende|Schreibe|Kopiere|Markiere|Widerrufe|Ersetze|Versuche es)(?=$|[^\p{L}])/u
 
 describe('formal catalogues', () => {
   it('are no language of their own', () => {
