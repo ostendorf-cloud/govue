@@ -7,7 +7,7 @@
 // blocks. It takes no client and makes no request. The app owns every call and
 // every error, and reports them through `busy`, `problem` and `secret`.
 // docs/concepts/mcp-access.md is the spec.
-import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
 import { languageKey, useGovueText } from '../i18n/plugin'
 import GovueBadge, { type BadgeKind } from './GovueBadge.vue'
@@ -113,7 +113,37 @@ async function copy(target: CopyTarget, text: string): Promise<void> {
 
 // --- Tokens ---------------------------------------------------------------
 
-const live = computed(() => liveTokens(props.tokens, Date.now()))
+// The page clock of the token rows. A token that expires while the page stays
+// open turns expired and stops counting against the limit: one timer waits for
+// the nearest expiry and moves the clock, and nothing ticks otherwise.
+const now = ref(Date.now())
+let expiryTimer: ReturnType<typeof setTimeout> | undefined
+// The longest delay a timer takes. A later expiry waits in several steps.
+const LONGEST_DELAY = 2_147_483_647
+
+function scheduleExpiry(): void {
+  clearTimeout(expiryTimer)
+  expiryTimer = undefined
+  now.value = Date.now()
+  const upcoming = props.tokens
+    .filter((token) => tokenStatus(token, now.value) === 'active')
+    .map((token) => Date.parse(token.expires))
+    .filter((expires) => !Number.isNaN(expires))
+  if (upcoming.length === 0) {
+    return
+  }
+  const delay = Math.min(Math.min(...upcoming) - now.value, LONGEST_DELAY)
+  expiryTimer = setTimeout(scheduleExpiry, delay)
+}
+
+// Mounted only, so a prerender starts no timer.
+onMounted(scheduleExpiry)
+watch(() => props.tokens, scheduleExpiry)
+onBeforeUnmount(() => {
+  clearTimeout(expiryTimer)
+})
+
+const live = computed(() => liveTokens(props.tokens, now.value))
 const limitReached = computed(() => live.value >= props.maxTokens)
 
 const statusKinds: Record<McpTokenStatus, BadgeKind> = {
@@ -123,7 +153,7 @@ const statusKinds: Record<McpTokenStatus, BadgeKind> = {
 }
 
 function statusOf(token: McpToken): McpTokenStatus {
-  return tokenStatus(token, Date.now())
+  return tokenStatus(token, now.value)
 }
 
 const tokensHeading = ref<HTMLElement | null>(null)

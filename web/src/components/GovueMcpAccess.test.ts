@@ -4,6 +4,7 @@
 import userEvent from '@testing-library/user-event'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 
 import {
   inLanguage,
@@ -444,6 +445,53 @@ describe('GovueMcpAccess', () => {
     setup({ tokens: [ACTIVE] })
 
     expect(screen.getByRole('button', { name: 'Revoke' })).toHaveAccessibleDescription('Laptop')
+  })
+
+  describe('a token that expires while the page is open', () => {
+    const SOON: McpToken = { ...ACTIVE, id: 'tok-soon', expires: '2026-12-01T12:01:00Z' }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+      vi.setSystemTime(NOW)
+    })
+
+    it('turns expired and stops counting against the limit', async () => {
+      setup({ tokens: [SOON], maxTokens: 1 })
+      expect(screen.getByText(/You have reached the limit/)).toBeVisible()
+      expect(screen.getByText('Active')).toBeVisible()
+
+      vi.advanceTimersByTime(61_000)
+      await nextTick()
+
+      expect(screen.queryByText(/You have reached the limit/)).toBeNull()
+      expect(screen.getByRole('button', { name: 'Create token' })).toBeEnabled()
+      expect(screen.getByText('Expired')).toBeVisible()
+    })
+
+    it('waits for the nearest expiry again after the tokens change', async () => {
+      const { rerender } = setup({ tokens: [SOON], maxTokens: 1 })
+      const later: McpToken = { ...SOON, id: 'tok-later', expires: '2026-12-01T13:00:00Z' }
+
+      await rerender({ tokens: [later] })
+      vi.advanceTimersByTime(61_000)
+      await nextTick()
+      expect(screen.getByText('Active')).toBeVisible()
+
+      vi.advanceTimersByTime(60 * 60_000)
+      await nextTick()
+      expect(screen.getByText('Expired')).toBeVisible()
+    })
+
+    it('starts no timer without a live token and leaves none behind', () => {
+      const view = setup({ tokens: [EXPIRED, REVOKED] })
+      expect(vi.getTimerCount()).toBe(0)
+      view.unmount()
+
+      const { unmount } = setup({ tokens: [SOON] })
+      expect(vi.getTimerCount()).toBe(1)
+      unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    })
   })
 
   it('counts only live tokens against the limit', () => {
