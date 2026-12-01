@@ -96,20 +96,28 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - An address is not a person. A shared address is limited together.
   - A budget limits load. It does not stop a determined client with many addresses.
 
-#### What the guard enforces
+#### Guard rules
 
-- The endpoint is stateless and holds no stream. This is how qarr (README, ADR 0005) and
-  wishlist (ADR 0002) already run it. wishlist answers `GET` with 405.
-- One JSON-RPC message per request. A JSON-RPC array gets 400.
-  - qarr and wishlist both refuse it, because the budget counts requests and an array runs
-    every message in it.
-- A body cap. wishlist caps the body at 64 KiB and answers 413 above it. qarr's source
-  names no cap in the files read, so the value here is wishlist's, as a proposal.
-- A request that opens a stream gets 400. wishlist refuses `subscriptions/listen` for this.
-- A deadline per call. Neither ADR names one, so this is a proposal. A slow call holds a
-  resource that the call budget does not count.
-- The guard owns these rules so each app does not rebuild them. Whether the guard can read the
-  body before the SDK does is for the first follow-up issue to check.
+- These rules need no MCP parsing. They are a proposal and depend on question 10.
+- Stateless, no stream: only `POST` passes. qarr (README, ADR 0005) and wishlist (ADR 0002)
+  already run this way, and wishlist answers `GET` with 405.
+- One body per request, read once.
+- A body cap, set by the app with no default. The cap is per app: qarr uses 128 KiB and
+  wishlist 64 KiB. Both answer 413 above it.
+- A JSON-RPC array gets 400. The check is a look at the first byte after white space.
+  - qarr and wishlist both do exactly this. An array runs every message in it, so one counted
+    request would become many calls.
+  - It holds in token mode too, where the array multiplies the `Config.Calls` budget.
+- A deadline per call, set by the app. Neither app names one, so this is a proposal. A slow call
+  holds a resource that the call budget does not count.
+
+#### App rules
+
+- These stay in the app and its SDK, because they need the MCP protocol:
+  - A request that opens a stream. wishlist refuses `subscriptions/listen` with the SDK decoder
+    (`internal/mcp/sdk.go`), because another JSON decoder could read another method.
+  - Any other subscription.
+  - A batch inside one tool call, such as qarr's `MaxCodes` of 20.
 
 ### What an anonymous endpoint may offer
 
@@ -177,11 +185,36 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
     See question 9.
   - `lifetimes`: the lifetimes in days the app allows.
   - `secret`: the one time secret, set by the app after a mint, otherwise empty.
-  - `busy` and `problem`: the state of the app's call, shown in the component.
+  - `headingLevel`: the heading level of the title, as on the account sections.
+  - `busy`: `'mint'`, `'revoke'` or unset. The call of the app that is running.
+  - `problem`: `'failed'`, `'rateLimited'` or unset. The app maps its error to one of the two.
 - Outputs:
   - `mint` with name, scope and lifetime.
   - `revoke` with the token id, after the confirm dialog.
   - `secret-hidden`, so the app drops the secret from its memory.
+- Parts, from top to bottom, and the texts each one shows:
+  - Heading `title`, then the paragraph `intro`.
+  - Endpoint: `endpoint.label`, a read only field and the button `endpoint.copy`. After a click
+    the status text `endpoint.copied` shows in a live region.
+  - Tools and scopes: the headings `tools.title` and `scopes.title`, and the app's own lists.
+  - Tokens: `tokens.title`. A row shows name, scope, `tokens.created`, `tokens.expires`, one
+    status word `tokens.status.*` and the button `revoke.submit`. `tokens.empty` shows with no row.
+  - Mint form: `mint.title` and the fields `mint.name`, `mint.scope` and `mint.lifetime`, the
+    lifetime options as `mint.days`, and the button `mint.submit`.
+    - With `busy` set to `'mint'` the form is disabled and `mint.busy` shows in a live region.
+    - At `maxTokens` live tokens `mint.limit` replaces the form.
+    - In replace mode with a live token, `mint.replace` shows under the form.
+  - Secret panel, after a mint while `secret` is set: `secret.title`, the read only field, the
+    warning `secret.warning` and the button `secret.copy`, then the status `secret.copied`.
+    The button `secret.done` closes the panel and emits `secret-hidden`.
+  - Revoke dialog: `revoke.dialogTitle`, `revoke.dialogMessage` and the button `revoke.confirm`.
+    With `busy` set to `'revoke'` the row is disabled and `revoke.busy` shows in a live region.
+  - Connect block: `connect.title`, `connect.intro`, the configuration block and the button
+    `connect.copy`, then the status `connect.copied`.
+  - Problem: `'failed'` shows `problem.failed` and `'rateLimited'` shows `problem.rateLimited`.
+    Each shows as an alert under the form or row that raised it.
+  - Any copy button that cannot reach the clipboard shows `copyFailed` in its status. The text
+    stays selectable.
 - What stays in the app: the API calls, the tool list, the scope names and the store.
 - The component makes no request itself. The app owns every call and every error.
 - Secret rules:
@@ -236,7 +269,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 | `secret.warning` | Copy it now. It is shown once and cannot be read again. | Kopiere es jetzt. Es wird nur einmal angezeigt und lässt sich nicht erneut abrufen. | Kopieren Sie es jetzt. Es wird nur einmal angezeigt und lässt sich nicht erneut abrufen. |
 | `secret.copy` | Copy token | Token kopieren | same |
 | `secret.copied` | Token copied | Token kopiert | same |
-| `secret.copyFailed` | Copying failed. Select the token and copy it by hand. | Das Kopieren ist fehlgeschlagen. Markiere das Token und kopiere es von Hand. | Das Kopieren ist fehlgeschlagen. Markieren Sie das Token und kopieren Sie es von Hand. |
+| `copyFailed` | Copying failed. Select the text and copy it by hand. | Das Kopieren ist fehlgeschlagen. Markiere den Text und kopiere ihn von Hand. | Das Kopieren ist fehlgeschlagen. Markieren Sie den Text und kopieren Sie ihn von Hand. |
 | `secret.done` | I have copied it | Ich habe es kopiert | same |
 | `revoke.submit` | Revoke | Widerrufen | same |
 | `revoke.dialogTitle` | Revoke this token? | Dieses Token widerrufen? | same |
@@ -327,6 +360,15 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - Recommendation: A. It keeps wishlist ADR 0002 as it is, and B needs the owner's decision
     on that ADR. ADR 0002 itself names the cost: two clients share one secret.
   - The text above is written for A.
+- Question 10: does `mcpauth` get a minimal look at the request body?
+  - Today `mcpauth/AGENTS.md` says "No MCP protocol". The guard rules need a body cap and a look
+    at the first byte, which is standard library code and no JSON parsing.
+  - Option A: yes. The scope line gains one sentence: the guard reads the first byte of the body
+    to refuse a JSON-RPC array, and never parses the JSON.
+  - Option B: no. Every app keeps its own copy.
+  - Recommendation: A. qarr (`oneMessage`) and wishlist (`internal/mcp/sdk.go`) already carry the
+    same few lines, and the array risk holds in token mode as well.
+  - Stream and subscription refusals stay in the app either way.
 
 ## Related
 
@@ -339,7 +381,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 
 - Anonymous mode in `mcpauth`.
   - Goal: a guard for an endpoint with no token, with the Origin rule, the two budgets and the
-    rules of "What the guard enforces".
+    rules of "Guard rules", as far as question 10 allows.
   - Acceptance: tests show 429 on an empty budget, a refused array and a refused resolver
     with no trusted proxy and no direct flag.
 - Client configuration blocks.
@@ -354,6 +396,8 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 - Concept update after acceptance.
   - Goal: move the settled parts into "MCP endpoint guard" and the package rules.
   - Acceptance: `mcpauth/AGENTS.md` names the anonymous mode and its tool policy.
+  - Acceptance: if question 10 is yes, its scope line says the guard reads the first byte of
+    the body and never parses the JSON.
 - Consumer follow-ups outside govue.
   - wishlist 112 uses the component.
   - qarr records the decision of question 1 in its ADR 0005.
