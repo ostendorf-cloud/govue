@@ -30,7 +30,11 @@ type hookCall struct {
 	// dump is the request as bytes, taken inside the hook.
 	dump string
 	// lookups is how many store lookups had run when the hook was called.
-	lookups     int
+	lookups int
+	// written names what the response already held when the hook was called,
+	// and is empty while nothing was written. It is set only when the spy has
+	// a recorder.
+	written     string
 	deadline    time.Time
 	hasDeadline bool
 	ctxErr      error
@@ -44,6 +48,25 @@ type spy struct {
 	calls   []hookCall
 	act     func(r *http.Request) error
 	lookups func() int
+	// rec is the recorder of the request in flight, when a test sets one. The
+	// hook runs on the goroutine of the request, so it may read it.
+	rec *httptest.ResponseRecorder
+}
+
+// written reports what rec holds. Nothing is written while the status is the
+// default 200, the body and the headers are empty and nothing was flushed.
+func written(rec *httptest.ResponseRecorder) string {
+	switch {
+	case rec.Code != http.StatusOK:
+		return fmt.Sprintf("status %d", rec.Code)
+	case rec.Body.Len() > 0:
+		return "a body"
+	case len(rec.Header()) > 0:
+		return "headers"
+	case rec.Flushed:
+		return "a flush"
+	}
+	return ""
 }
 
 type spyKey struct{}
@@ -66,6 +89,9 @@ func (s *spy) hook(r *http.Request, f mcpauth.Refusal) error {
 	c.deadline, c.hasDeadline = r.Context().Deadline()
 	if s.lookups != nil {
 		c.lookups = s.lookups()
+	}
+	if s.rec != nil {
+		c.written = written(s.rec)
 	}
 	s.calls = append(s.calls, c)
 	if s.act != nil {
@@ -349,16 +375,19 @@ func TestMiddleware_RefusalHookNeverChangesTheAnswer(t *testing.T) {
 	}
 }
 
-func TestMiddleware_RefusalHookRunsAfterTheLookupAndBeforeTheBudget(t *testing.T) {
+func TestMiddleware_RefusalHookRunsAfterTheLookupAndBeforeTheRefusalIsWritten(t *testing.T) {
 	t.Parallel()
 	w, s := newHookWorld(t, nil)
 
 	// The budget is three per address. The fourth and fifth refusals are 429.
 	want := []int{401, 401, 401, 429, 429}
 	for i, status := range want {
-		got := w.serve(w.request(t.Context(), bearer("tst_"+strings.Repeat("B", 43)), "192.0.2.1:1000"))
-		if got.status != status {
-			t.Fatalf("attempt %d: status = %d, want %d", i, got.status, status)
+		rec := httptest.NewRecorder()
+		s.rec = rec
+		req := w.request(t.Context(), bearer("tst_"+strings.Repeat("B", 43)), "192.0.2.1:1000")
+		w.guard.Middleware(http.NotFoundHandler()).ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("attempt %d: status = %d, want %d", i, rec.Code, status)
 		}
 	}
 	if len(s.calls) != len(want) {
@@ -366,7 +395,10 @@ func TestMiddleware_RefusalHookRunsAfterTheLookupAndBeforeTheBudget(t *testing.T
 	}
 	for i, c := range s.calls {
 		if c.lookups != i+1 {
-			t.Errorf("call %d: %d lookups had run, want %d, so the hook follows the lookup", i, c.lookups, i+1)
+			t.Errorf("call %d (%d): %d lookups had run, want %d, so the hook follows the lookup", i, want[i], c.lookups, i+1)
+		}
+		if c.written != "" {
+			t.Errorf("call %d (%d): the response already held %s, want nothing, so the hook runs before the refusal is written", i, want[i], c.written)
 		}
 	}
 }
