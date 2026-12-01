@@ -55,19 +55,36 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 ### Anonymous mode
 
 - It is new code in `mcpauth`, or in a package next to it. The first follow-up issue decides.
-- The guard cannot be reused with a fixed fake owner. It refuses a stored token with no id or
-  owner, and `Audit` refuses one too.
-- A fake owner would also give every client one shared per token call budget.
+- The guard cannot be reused with a fixed fake owner, for two reasons.
+  - `authenticate` in `mcpauth/middleware.go` demands a bearer secret of the right shape and a
+    store hit. A request with no token always gets 401, whatever owner a store would invent.
+  - A shared fake id gives every client one shared call budget through `Config.Calls`, which
+    is keyed by `Token.ID`.
 - It keeps the Origin rule: no Origin passes, a listed one passes, any other gets 403.
-- It carries a request budget per client address, spent on every request.
-  - The token mode failure budget is spent only on a failure. Anonymous mode has no failure.
-  - An empty budget gives 429 with `Retry-After`.
-- It carries one global budget over all addresses, so many addresses cannot use up one shared
-  resource. ostendorf.tech does this for its mail ceiling of 50 an hour.
-- The budgets are required configuration with no default, like `FailedAttempts` today.
-- Without trusted proxies, `clientip` sees the proxy. All clients then share one budget.
-  Anonymous mode refuses a nil `ClientIP` at startup, so the operator must decide.
+- The budget key is `clientip.Key`: an IPv4 address or an IPv6 /64.
+- It carries two budgets, taken in this order on every request, because `ratelimit.Take`
+  always spends:
+  1. A budget per client key. An empty budget gives 429 with `Retry-After`.
+  2. One global budget over all keys, so many addresses cannot use up one shared resource.
+     ostendorf.tech does this for its mail ceiling of 50 an hour.
+- The order matters. With the global budget first, one address over its own limit would still
+  drain the global one.
+- The global budget has a price. One busy client can empty it and starve every other client.
+  The per key budget is what keeps that client in check.
+- The token mode failure budget is spent only on a failure. Anonymous mode has no failure.
+- Both budgets are required configuration with no default, like `FailedAttempts` today. So is
+  `maxKeys`.
+- `ratelimit` evicts an arbitrary bucket when `maxKeys` is full. A flood of distinct keys can
+  reset the budget of a heavy address.
 - The budgets are per process. Several replicas multiply them.
+- Proxy setting, a proposal:
+  - Without trusted proxies, `clientip` sees the proxy, so all clients share one key.
+  - `clientip.NewResolver(nil)` trusts nothing, exactly like a nil `ClientIP` field. A nil
+    check would force a line of code, not a decision.
+  - A trusted prefix that is too wide lets a client forge `X-Forwarded-For` and pick its own
+    key. That error is as bad as the first.
+  - Proposal: anonymous mode takes a resolver with a non empty trusted list, or an explicit
+    flag that the app faces its clients directly. It refuses anything else at startup.
 - A budget counts calls, not work. A tool that takes a batch needs a cap on the batch.
   - Example: a batch of 20 codes at 60 calls a minute allows 1200 codes a minute.
 - Limits of anonymous mode, stated plainly:
@@ -75,6 +92,21 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - No audit per caller. A log line holds the route pattern and the status.
   - An address is not a person. A shared address is limited together.
   - A budget limits load. It does not stop a determined client with many addresses.
+
+#### What the guard enforces
+
+- The endpoint is stateless and holds no stream. This is how qarr (README, ADR 0005) and
+  wishlist (ADR 0002) already run it. wishlist answers `GET` with 405.
+- One JSON-RPC message per request. A JSON-RPC array gets 400.
+  - qarr and wishlist both refuse it, because the budget counts requests and an array runs
+    every message in it.
+- A body cap. wishlist caps the body at 64 KiB and answers 413 above it. qarr's source does
+  names no cap in the files read, so the value here is wishlist's, as a proposal.
+- A request that opens a stream gets 400. wishlist refuses `subscriptions/listen` for this.
+- A deadline per call. Neither ADR names one, so this is a proposal. A slow call holds a
+  resource that the call budget does not count.
+- The guard owns these rules so each app does not rebuild them. Whether the guard can read the
+  body before the SDK does is for the first follow-up issue to check.
 
 ### What an anonymous endpoint may offer
 
@@ -121,13 +153,23 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 ### The shared component
 
 - The name is a proposal: `GovueMcpAccess`. It lives in `web/src/components/` with the account
-  components, takes the account page conventions and sits beside `GovueAccountView`.
+  components and follows their conventions for typed props, texts, tokens and tests.
+- It breaks one convention on purpose. `GovueAccountView` and each section take a `client` and
+  a path and make their own calls. This component takes no `client` and makes no request.
+  - Reason: the routes, the token store and the scope rules differ per app. wishlist has one
+    live token, calbridge has up to 25. A shared route contract would force one shape on both.
+  - The cost: every app writes its own small handler for `mint` and `revoke`.
+- It reaches the page through the `security` slot of `GovueAccountView`, a proposal. The slot
+  exists, takes `info` and is documented for passkeys and the TOTP page. An app can also place
+  the component below the view.
 - Inputs:
   - `endpoint`: the absolute URL of the MCP endpoint. The app builds it from its public origin.
   - `tools`: name and one line description per tool, already in the page language.
   - `scopes`: name, label and description per scope, already in the page language.
   - `tokens`: id, name, scope, created, expires and revoked per token. This is the token status.
-  - `maxTokens`: the live token limit. wishlist holds one per owner, calbridge up to 25.
+  - `maxTokens`: the live token limit. calbridge holds up to 25.
+  - `replace`: a mint revokes the live token. wishlist holds one live token and works this way.
+    See question 9.
   - `lifetimes`: the lifetimes in days the app allows.
   - `secret`: the one time secret, set by the app after a mint, otherwise empty.
   - `busy` and `problem`: the state of the app's call, shown in the component.
@@ -144,8 +186,8 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - The copy button announces the result in text, not only by colour.
   - The secret never goes into an error, a log, a title or a test snapshot.
 - Revoke uses `GovueConfirmDialog`.
-- Texts live under `govue.mcp` in `de.ts`, `en.ts` and `deFormal.ts`. The existing tests fail on
-  a missing key and on "du" in the formal catalogue.
+- Texts live under `govue.mcp` in `de.ts`, `en.ts` and `deFormal.ts`, listed in the next
+  section. The existing tests fail on a missing key and on "du" in the formal catalogue.
 - Tokens use role tokens only. Each state has a test in light and dark mode.
 - Keyboard use is complete. Every control is a button or a field with a label. Touch targets are
   44px. Focus moves to the secret after a mint and back to the list after a revoke.
@@ -153,6 +195,59 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - no tokens, some tokens, the limit reached, a busy call and a problem.
   - the secret shown, copied and hidden.
   - each state in German, formal German and English.
+
+### The texts of the component
+
+- The wording is a draft for the owner to review, formal German included.
+- Tool and scope names and descriptions come from the app, in the page language.
+- "same" means the formal German equals the German with du.
+
+| Key under `govue.mcp` | English | German (du) | Formal German |
+| --- | --- | --- | --- |
+| `title` | MCP access | MCP-Zugang | same |
+| `intro` | Connect an AI client to your account over MCP. A token acts as you, so keep it private. | Verbinde einen KI-Client über MCP mit deinem Konto. Ein Token handelt als du, halte es also geheim. | Verbinden Sie einen KI-Client über MCP mit Ihrem Konto. Ein Token handelt als Sie, halten Sie es also geheim. |
+| `endpoint.label` | Endpoint | Endpunkt | same |
+| `endpoint.copy` | Copy endpoint | Endpunkt kopieren | same |
+| `endpoint.copied` | Endpoint copied | Endpunkt kopiert | same |
+| `tools.title` | Tools | Werkzeuge | same |
+| `scopes.title` | Scopes | Berechtigungen | same |
+| `tokens.title` | Tokens | Tokens | same |
+| `tokens.empty` | No token yet. | Noch kein Token. | same |
+| `tokens.created` | Created {date} | Erstellt am {date} | same |
+| `tokens.expires` | Expires {date} | Läuft ab am {date} | same |
+| `tokens.status.active` | Active | Aktiv | same |
+| `tokens.status.expired` | Expired | Abgelaufen | same |
+| `tokens.status.revoked` | Revoked | Widerrufen | same |
+| `mint.title` | Create a token | Token erstellen | same |
+| `mint.name` | Name | Name | same |
+| `mint.scope` | Scope | Berechtigung | same |
+| `mint.lifetime` | Lifetime | Gültigkeit | same |
+| `mint.days` | one: 1 day, many: {n} days | one: 1 Tag, many: {n} Tage | same |
+| `mint.submit` | Create token | Token erstellen | same |
+| `mint.busy` | Creating the token | Das Token wird erstellt | same |
+| `mint.limit` | You have reached the limit of {n} tokens. Revoke one to create another. | Du hast das Limit von {n} Tokens erreicht. Widerrufe eines, um ein weiteres zu erstellen. | Sie haben das Limit von {n} Tokens erreicht. Widerrufen Sie eines, um ein weiteres zu erstellen. |
+| `mint.replace` | A new token revokes the current one. | Ein neues Token widerruft das aktuelle. | same |
+| `secret.title` | Your new token | Dein neues Token | Ihr neues Token |
+| `secret.warning` | Copy it now. It is shown once and cannot be read again. | Kopiere es jetzt. Es wird nur einmal angezeigt und lässt sich nicht erneut abrufen. | Kopieren Sie es jetzt. Es wird nur einmal angezeigt und lässt sich nicht erneut abrufen. |
+| `secret.copy` | Copy token | Token kopieren | same |
+| `secret.copied` | Token copied | Token kopiert | same |
+| `secret.copyFailed` | Copying failed. Select the token and copy it by hand. | Das Kopieren ist fehlgeschlagen. Markiere das Token und kopiere es von Hand. | Das Kopieren ist fehlgeschlagen. Markieren Sie das Token und kopieren Sie es von Hand. |
+| `secret.done` | I have copied it | Ich habe es kopiert | same |
+| `revoke.submit` | Revoke | Widerrufen | same |
+| `revoke.dialogTitle` | Revoke this token? | Dieses Token widerrufen? | same |
+| `revoke.dialogMessage` | Clients that use {name} stop working at once. This cannot be undone. | Clients, die {name} nutzen, funktionieren sofort nicht mehr. Das lässt sich nicht rückgängig machen. | same |
+| `revoke.confirm` | Revoke token | Token widerrufen | same |
+| `revoke.busy` | Revoking the token | Das Token wird widerrufen | same |
+| `connect.title` | Connect a client | Client verbinden | same |
+| `connect.intro` | Add this block to the client configuration and replace the placeholder with your token. | Füge diesen Block der Client-Konfiguration hinzu und ersetze den Platzhalter durch dein Token. | Fügen Sie diesen Block der Client-Konfiguration hinzu und ersetzen Sie den Platzhalter durch Ihr Token. |
+| `connect.copy` | Copy configuration | Konfiguration kopieren | same |
+| `connect.copied` | Configuration copied | Konfiguration kopiert | same |
+| `problem.failed` | The request failed. Try again. | Die Anfrage ist fehlgeschlagen. Versuche es erneut. | Die Anfrage ist fehlgeschlagen. Versuchen Sie es erneut. |
+| `problem.rateLimited` | Too many requests. Wait a moment and try again. | Zu viele Anfragen. Warte einen Moment und versuche es erneut. | Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut. |
+
+- `mint.replace` appears only in replace mode.
+- The `problem.*` texts are generic fallbacks. Whether the account error mapping fits is for
+  the component issue to check.
 
 ### The client configuration example
 
@@ -193,8 +288,9 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - Revoking it needs a redeploy, and it adds secret handling for no gain.
   - qarr's static token file is close to this. See question 1.
 - Anonymous mode through a fake owner in the existing guard.
-  - Dropped: the guard and `Audit` refuse a token with no owner, and one shared id means one
-    shared call budget for every client.
+  - Dropped: `authenticate` demands a bearer secret and a store hit, so a request with no token
+    always gets 401.
+  - A shared id would also mean one shared call budget for every client.
 
 ## Open questions
 
@@ -219,6 +315,13 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - Recommendation: no. Its README documents it. The component needs a mode flag otherwise.
 - Question 8: does `mcpauth` set default budgets for anonymous mode?
   - Recommendation: no default. The operator must choose, as with `FailedAttempts`.
+- Question 9: wishlist holds one live token and a new mint revokes the old one.
+  - Source: wishlist ADR 0002, "An owner has one live token". `maxTokens` cannot express it.
+  - Option A: the component has a replace mode. It warns that a mint revokes the current token.
+  - Option B: wishlist changes its rule to several live tokens.
+  - Recommendation: A. It keeps wishlist ADR 0002 as it is, and B needs the owner's decision
+    on that ADR. ADR 0002 itself names the cost: two clients share one secret.
+  - The text above is written for A.
 
 ## Related
 
@@ -229,8 +332,10 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 ## Follow-up issues
 
 - Anonymous mode in `mcpauth`.
-  - Goal: a guard for an endpoint with no token, with the Origin rule and the two budgets.
-  - Acceptance: a test shows 429 on an empty budget and a refused nil `ClientIP`.
+  - Goal: a guard for an endpoint with no token, with the Origin rule, the two budgets and the
+    rules of "What the guard enforces".
+  - Acceptance: tests show 429 on an empty budget, a refused array and a refused resolver
+    with no trusted proxy and no direct flag.
 - Client configuration blocks.
   - Goal: one file with a block per common client, checked against current client docs.
   - Acceptance: a test shows that each block holds the endpoint unchanged.
