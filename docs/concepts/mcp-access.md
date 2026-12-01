@@ -2,6 +2,8 @@
 
 How an app lets a client reach its MCP endpoint, with a token or without one.
 
+Status: accepted by the owner on 2026-12-01, pending the merge of this pull request.
+
 ## Problem
 
 - `mcpauth` guards an MCP endpoint with a token. A token has an owner and an id, so the guard
@@ -30,8 +32,8 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 ## Non goals
 
 - No MCP protocol in govue. An app keeps its server, its tools and its scope names.
-- No implementation in this change. This document is for review first.
-- No change to wishlist issue 103 or qarr issue 78 before the owner accepts it.
+- No implementation in this change. This document records the design and the decisions.
+- No change to wishlist issue 103 or qarr issue 78 before this pull request is merged.
 - No OAuth. The alternatives section says why.
 - No page for an anonymous app. Its README documents the endpoint.
 - No audit of anonymous calls per caller. There is no identity to audit.
@@ -55,11 +57,12 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 - An app with data per owner always runs token mode. A shared endpoint cannot tell owners apart.
 - An app with accounts and public data still runs token mode for every tool that is not public.
 - Token mode is `mcpauth` as it stands. The guard rules in `mcpauth/AGENTS.md` do not change,
-  except as open question 10 decides.
+  except for the first byte look of decision 10.
+- Every app caps the live tokens of one owner at 10 (decision 11).
 
 ### Anonymous mode
 
-- It is new code. Open question 2 decides whether it lives in `mcpauth` or in a package next to it.
+- It is new code. It lives in `mcpauth` (decision 2).
 - The guard cannot be reused with a fixed fake owner, for two reasons.
   - `authenticate` in `mcpauth/middleware.go` demands a bearer secret of the right shape and a
     store hit. A request with no token always gets 401, whatever owner a store would invent.
@@ -78,7 +81,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   The per key budget is what keeps that client in check.
 - The token mode failure budget is spent only on a failure. Anonymous mode has no failure.
 - Both budgets are required configuration with no default, like `FailedAttempts` today. So is
-  `maxKeys`.
+  `maxKeys`. This is decision 8.
 - `ratelimit` evicts an arbitrary bucket when `maxKeys` is full. A flood of distinct keys can
   reset the budget of a heavy address.
 - The budgets are per process. Several replicas multiply them.
@@ -100,7 +103,8 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 
 #### Guard rules
 
-- These rules need no MCP parsing. They are a proposal and depend on question 10.
+- These rules need no MCP parsing. Decision 10 lets `mcpauth` read the first byte of the body
+  and nothing more. The deadline and the proxy setting are still proposals for the follow-up issue.
 - Stateless, no stream: only `POST` passes. qarr (README, ADR 0005) and wishlist (ADR 0002)
   already run this way, and wishlist answers `GET` with 405.
 - One body per request, read once.
@@ -149,8 +153,8 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 | App | Accounts | MCP today | Mode |
 | --- | --- | --- | --- |
 | wishlist | yes | built on an open branch, `POST /mcp`, ADR 0002 proposed | token. Issue 112 is the first consumer |
-| calbridge | yes | on main, `cmd/calbridge-mcp`, own `TokensView` | token. May move to the component |
-| qarr | no | on main, `POST /api/v1/mcp`, static tokens file, ADR 0005 proposed | conflicts with the decision. Question 1 |
+| calbridge | yes | on main, `cmd/calbridge-mcp`, own `TokensView` | token. Moves to the component after issue 112 |
+| qarr | no | on main, `POST /api/v1/mcp`, static tokens file, ADR 0005 proposed | token, a named exception. Decision 1 |
 | solobill | yes | planned in its concept, no code seen | token |
 | cve-notifier | yes | no mention found | token if ever |
 | burnlink | no (assumption) | no mention found | anonymous, read only, if ever |
@@ -171,8 +175,8 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   components and follows their conventions for typed props, texts, tokens and tests.
 - It breaks one convention on purpose. `GovueAccountView` and each section take a `client` and
   a path and make their own calls. This component takes no `client` and makes no request.
-  - Reason: the routes, the token store and the scope rules differ per app. wishlist has one
-    live token, calbridge has up to 25. A shared route contract would force one shape on both.
+  - Reason: the routes, the token store and the scope rules differ per app. A shared route
+    contract would force one shape on every app.
   - The cost: every app writes its own small handler for `mint` and `revoke`.
 - It reaches the page through the `security` slot of `GovueAccountView`, a proposal. The slot
   exists, takes `info` and is documented for passkeys and the TOTP page. An app can also place
@@ -182,11 +186,9 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - `tools`: name and one line description per tool, already in the page language.
   - `scopes`: name, label and description per scope, already in the page language.
   - `tokens`: id, name, scope, created, expires and revoked per token. This is the token status.
-  - `maxTokens`: the live token limit. calbridge holds up to 25.
-  - `replace`: a mint revokes the live token. wishlist holds one live token and works this way.
-    `maxTokens` is ignored in replace mode, so `mint.limit` never blocks the form. See question 9.
-  - `lifetimes`: the lifetimes in days the app allows.
-  - `secret`: the one time secret, set by the app after a mint, otherwise empty.
+  - `maxTokens`: the live token limit. Every app passes 10 (decision 11).
+  - `lifetimes`: the lifetimes in days the app allows (decision 4).
+  - `secret`: the one time secret, set by the app after a mint, otherwise empty (decision 3).
   - `headingLevel`: the heading level of the title, as on the account sections.
   - `busy`: `'mint'`, `'revoke'` or unset. The call of the app that is running.
   - `problem`: `'failed'`, `'rateLimited'` or unset. The app maps its error to one of the two.
@@ -204,8 +206,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - Mint form: `mint.title` and the fields `mint.name`, `mint.scope` and `mint.lifetime`, the
     lifetime options as `mint.days`, and the button `mint.submit`.
     - With `busy` set to `'mint'` the form is disabled and `mint.busy` shows in a live region.
-    - At `maxTokens` live tokens `mint.limit` replaces the form, except in replace mode.
-    - In replace mode with a live token, `mint.replace` shows under the form.
+    - At `maxTokens` live tokens `mint.limit` replaces the form.
   - Secret panel, after a mint while `secret` is set: `secret.title`, the read only field, the
     warning `secret.warning` and the button `secret.copy`, then the status `secret.copied`.
     The button `secret.done` closes the panel and emits `secret-hidden`.
@@ -232,8 +233,7 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 - Keyboard use is complete. Every control is a button or a field with a label. Touch targets are
   44px. Focus moves to the secret after a mint and back to the list after a revoke.
 - Tests pin each visible and hidden state, as the account page tests do:
-  - no tokens, some tokens, the limit reached, replace mode with a live token, a busy call and a
-    problem.
+  - no tokens, some tokens, the limit reached, a busy call and a problem.
   - the secret shown, copied, hidden and a copy that failed with `copyFailed`.
   - each state in German, formal German and English.
 
@@ -267,7 +267,6 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 | `mint.submit` | Create token | Token erstellen | same |
 | `mint.busy` | Creating the token | Das Token wird erstellt | same |
 | `mint.limit` | You have reached the limit of {n} tokens. Revoke one to create another. | Du hast das Limit von {n} Tokens erreicht. Widerrufe eines, um ein weiteres zu erstellen. | Sie haben das Limit von {n} Tokens erreicht. Widerrufen Sie eines, um ein weiteres zu erstellen. |
-| `mint.replace` | A new token revokes the current one. | Ein neues Token widerruft das aktuelle. | same |
 | `secret.title` | Your new token | Dein neues Token | Ihr neues Token |
 | `secret.warning` | Copy it now. It is shown once and cannot be read again. | Kopiere es jetzt. Es wird nur einmal angezeigt und lässt sich nicht erneut abrufen. | Kopieren Sie es jetzt. Es wird nur einmal angezeigt und lässt sich nicht erneut abrufen. |
 | `secret.copy` | Copy token | Token kopieren | same |
@@ -286,7 +285,6 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 | `problem.failed` | The request failed. Try again. | Die Anfrage ist fehlgeschlagen. Versuche es erneut. | Die Anfrage ist fehlgeschlagen. Versuchen Sie es erneut. |
 | `problem.rateLimited` | Too many requests. Wait a moment and try again. | Zu viele Anfragen. Warte einen Moment und versuche es erneut. | Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut. |
 
-- `mint.replace` appears only in replace mode.
 - The `problem.*` texts are generic fallbacks. Whether the account error mapping fits is for
   the component issue to check.
 
@@ -327,51 +325,52 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
   - Dropped: a secret that every client knows is not a secret, and it hides that the endpoint
     is open.
   - Revoking it needs a redeploy, and it adds secret handling for no gain.
-  - qarr's static token file is close to this. See question 1.
+  - qarr's static token file is close to this. See decision 1.
 - Anonymous mode through a fake owner in the existing guard.
   - Dropped: `authenticate` demands a bearer secret and a store hit, so a request with no token
     always gets 401.
   - A shared id would also mean one shared call budget for every client.
 
-## Open questions
+## Decisions
 
-- Question 1: qarr has no accounts, yet it runs static tokens and an API that needs a key.
-  - The decision says anonymous. The qarr ADR 0005 says token. They conflict.
-  - Recommendation: keep qarr on its tokens for now, as a named exception that qarr's ADR owns.
+The owner decided all questions of the review on 2026-12-01. Each entry has the answer and the
+reason.
+
+- Decision 1, qarr: it keeps its tokens as a named exception that its ADR 0005 owns.
+  - The decision frame says anonymous for an app without accounts. qarr has no accounts, yet it
+    runs static tokens and an API that needs a key.
   - Reason: the HTTP API stays closed without a key, and an open MCP route would bypass that.
-  - The owner decides. I do not know why qarr closed its API. That is unverified.
-- Question 2: does anonymous mode live in `mcpauth` or in a new package?
-  - Recommendation: in `mcpauth`. The Origin rule and the budgets are shared code.
-- Question 3: does the component take the secret as a prop, or does `mint` return a promise?
-  - Recommendation: a prop. Emits return nothing, and govue components use typed props.
-- Question 4: which lifetimes does the component offer?
-  - Recommendation: the app passes a list, the component picks the middle one. calbridge allows
-    1 to 365 days.
-- Question 5: does the example block show the real secret after a mint?
-  - Recommendation: no. A placeholder only, so a copied block never carries a live secret.
-- Question 6: does calbridge move to the component?
-  - Recommendation: yes, after wishlist issue 112 has used it. The component must then support
-    a list of up to 25 tokens.
-- Question 7: does an anonymous app get a public page with the endpoint and the tools?
-  - Recommendation: no. Its README documents it. The component needs a mode flag otherwise.
-- Question 8: does `mcpauth` set default budgets for anonymous mode?
-  - Recommendation: no default. The operator must choose, as with `FailedAttempts`.
-- Question 9: wishlist holds one live token and a new mint revokes the old one.
-  - Source: wishlist ADR 0002, "An owner has one live token". `maxTokens` cannot express it.
-  - Option A: the component has a replace mode. It warns that a mint revokes the current token.
-  - Option B: wishlist changes its rule to several live tokens.
-  - Recommendation: A. It keeps wishlist ADR 0002 as it is, and B needs the owner's decision
-    on that ADR. ADR 0002 itself names the cost: two clients share one secret.
-  - The text above is written for A.
-- Question 10: does `mcpauth` get a minimal look at the request body?
-  - Today `mcpauth/AGENTS.md` says "No MCP protocol". The guard rules need a body cap and a look
-    at the first byte, which is standard library code and no JSON parsing.
-  - Option A: yes. The scope line gains one sentence: the guard reads the first byte of the body
-    to refuse a JSON-RPC array, and never parses the JSON.
-  - Option B: no. Every app keeps its own copy.
-  - Recommendation: A. qarr (`oneMessage`) and wishlist (`internal/mcp/sdk.go`) already carry the
-    same few lines, and the array risk holds in token mode as well.
-  - Stream and subscription refusals stay in the app either way.
+  - Unverified: why qarr closed its API.
+- Decision 2, location: anonymous mode lives in `mcpauth`.
+  - Reason: the Origin rule and the budgets are shared code.
+- Decision 3, secret: the component takes the secret as a prop.
+  - Reason: emits return nothing, and govue components use typed props.
+- Decision 4, lifetimes: the app passes the list of lifetimes, and the component picks the
+  middle one.
+  - Reason: the allowed range differs per app. calbridge allows 1 to 365 days.
+- Decision 5, example block: it never shows the real secret, only a placeholder.
+  - Reason: a copied block never carries a live secret.
+- Decision 6, calbridge: it moves to the component after wishlist issue 112 has used it.
+  - Reason: one component keeps the secret rules and texts from drifting.
+- Decision 7, public page: an anonymous app gets no public page.
+  - Reason: its README documents the endpoint, and the component would need a mode flag.
+- Decision 8, budgets: anonymous mode has no default budgets.
+  - Reason: the operator must choose, as with `FailedAttempts`.
+- Decision 9, wishlist: it moves to several live tokens, so the component has no replace mode.
+  - Reason: `maxTokens` then covers every app with one rule.
+  - wishlist ADR 0002 says "An owner has one live token". That line and the code of wishlist
+    pull request 109 change. This is a consequence for wishlist, not a decision of this
+    document. ADR 0002 itself names the cost of one token: two clients share one secret.
+- Decision 10, body look: `mcpauth` may read the first byte of the body to refuse a JSON-RPC
+  array, and never parses the JSON.
+  - The scope line in `mcpauth/AGENTS.md` ("No MCP protocol") gains one sentence for it.
+  - Reason: qarr (`oneMessage`) and wishlist (`internal/mcp/sdk.go`) already carry the same few
+    lines, and the array risk holds in token mode as well.
+  - Stream and subscription refusals stay in the app.
+- Decision 11, token limit: every app uses a limit of 10 live tokens per owner.
+  - It was not an open question. The owner added it on 2026-12-01.
+  - calbridge holds up to 25 today. It moves to 10 with its move to the component. That is a
+    change for calbridge, so it goes on the calbridge follow-up.
 
 ## Related
 
@@ -383,15 +382,18 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 ## Follow-up issues
 
 - Anonymous mode in `mcpauth`.
-  - Goal: a guard for an endpoint with no token, with the Origin rule, the two budgets and the
-    rules of "Guard rules", as far as question 10 allows.
-  - Acceptance: tests show 429 on an empty budget, a refused array and a refused resolver
-    with no trusted proxy and no direct flag.
+  - Goal: a guard for an endpoint with no token, with the Origin rule, the two budgets, the body
+    cap, the first byte look of decision 10 and the other rules of "Guard rules".
+  - Acceptance: tests show 429 on an empty budget, a refused array, a body over the cap and a
+    refused resolver with no trusted proxy and no direct flag.
+  - Acceptance: the scope line of `mcpauth/AGENTS.md` gains one sentence. The guard reads the
+    first byte of the body to refuse an array and never parses the JSON.
 - Client configuration blocks.
   - Goal: one file with a block per common client, checked against current client docs.
   - Acceptance: a test shows that each block holds the endpoint unchanged.
 - `GovueMcpAccess` component.
-  - Goal: the shared component with the inputs and outputs of this document.
+  - Goal: the shared component with the inputs and outputs of this document, without a replace
+    mode.
   - Acceptance: tests pin every state in light, dark, German, formal German and English.
 - Secret handling tests for the component.
   - Goal: prove the one time secret rules.
@@ -399,9 +401,15 @@ How an app lets a client reach its MCP endpoint, with a token or without one.
 - Concept update after acceptance.
   - Goal: move the settled parts into "MCP endpoint guard" and the package rules.
   - Acceptance: `mcpauth/AGENTS.md` names the anonymous mode and its tool policy.
-  - Acceptance: if question 10 is yes, its scope line says the guard reads the first byte of
-    the body and never parses the JSON.
-- Consumer follow-ups outside govue.
-  - wishlist 112 uses the component.
-  - qarr records the decision of question 1 in its ADR 0005.
-  - calbridge moves to the component, if question 6 is yes.
+- Consumer follow-ups outside govue, one issue each.
+  - wishlist: several live tokens, with a limit of 10.
+    - Goal: change ADR 0002 ("An owner has one live token"), the code of pull request 109 and
+      issue 112, which uses the component.
+    - Acceptance: a mint no longer revokes the live token, and the 11th live token is refused.
+  - qarr: a named exception.
+    - Goal: record decision 1 in ADR 0005.
+    - Acceptance: the ADR names the tokens as an exception to the anonymous mode and says why.
+  - calbridge: limit of 10 and the move to the component. The owner deferred calbridge.
+    - Goal: replace `TokensView` with the component, after wishlist issue 112 has used it.
+    - Acceptance: the limit drops from 25 to 10 live tokens, a change for calbridge, and the
+      component passes every state test with calbridge's data.

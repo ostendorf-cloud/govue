@@ -3910,7 +3910,7 @@ without accounts and the shared component that mints a token in the account sett
   and a correct secret from it still passes. Skipping the lookup would stop guessing from that
   address for good, but it would lock out valid tokens behind a shared address, a proxy or a NAT.
 - How an app without accounts serves MCP, and the shared component for the account settings
-  page. The open questions are in [MCP access](mcp-access.md). The owner reviews them first.
+  page. Decided 2026-12-01, see [MCP access](mcp-access.md).
 - What the first version supports for configuration beyond the environment. Nothing reads the
   environment by itself today, and whether that stays absolute is open. The owner decides.
 
