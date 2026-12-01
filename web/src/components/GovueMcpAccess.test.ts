@@ -549,6 +549,31 @@ describe('GovueMcpAccess', () => {
       await user.click(screen.getByRole('button', { name: 'Copy configuration' }))
     })
 
+    it('drops the copied status when another client is chosen', async () => {
+      const { user } = setup()
+      stubClipboard(vi.fn().mockResolvedValue(undefined))
+
+      await user.click(screen.getByRole('button', { name: 'Copy configuration' }))
+      expect(await screen.findByText('Configuration copied')).toBeVisible()
+      await choose(screen.getByRole('combobox', { name: 'Client' }), /Codex/)
+
+      expect(screen.queryByText('Configuration copied')).toBeNull()
+    })
+
+    it('drops the copied status of the endpoint and the block when the endpoint changes', async () => {
+      const { user, rerender } = setup()
+      stubClipboard(vi.fn().mockResolvedValue(undefined))
+
+      await user.click(screen.getByRole('button', { name: 'Copy endpoint' }))
+      await user.click(screen.getByRole('button', { name: 'Copy configuration' }))
+      expect(await screen.findByText('Endpoint copied')).toBeVisible()
+      expect(await screen.findByText('Configuration copied')).toBeVisible()
+      await rerender({ endpoint: 'https://other.example/mcp' })
+
+      expect(screen.queryByText('Endpoint copied')).toBeNull()
+      expect(screen.queryByText('Configuration copied')).toBeNull()
+    })
+
     it('never puts the secret into a block, shown or copied', async () => {
       const { user } = setup({ secret: SECRET })
       const writeText = vi.fn().mockResolvedValue(undefined)

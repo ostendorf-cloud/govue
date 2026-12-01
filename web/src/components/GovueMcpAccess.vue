@@ -272,6 +272,18 @@ const clientOptions = mcpClientBlocks.map((candidate) => ({
   label: `${candidate.name}: ${candidate.target}`,
 }))
 const blockText = computed(() => renderMcpClientBlock(block.value, props.endpoint))
+
+// A copy status describes the text that was copied. When that text is no longer
+// the one on screen, the status goes with it.
+watch(blockText, () => {
+  copyState.connect = 'idle'
+})
+watch(
+  () => props.endpoint,
+  () => {
+    copyState.endpoint = 'idle'
+  },
+)
 </script>
 
 <template>
