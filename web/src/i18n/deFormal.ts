@@ -380,6 +380,79 @@ const deFormal: MessageTree = {
         generic: 'Etwas ist schiefgegangen. Bitte versuchen Sie es erneut.',
       },
     },
+    mcp: {
+      title: 'MCP-Zugang',
+      intro:
+        'Verbinden Sie einen KI-Client über MCP mit Ihrem Konto. Ein Token handelt als Sie, halten Sie es also geheim.',
+      endpoint: {
+        label: 'Endpunkt',
+        copy: 'Endpunkt kopieren',
+        copied: 'Endpunkt kopiert',
+      },
+      tools: {
+        title: 'Werkzeuge',
+      },
+      scopes: {
+        title: 'Berechtigungen',
+      },
+      tokens: {
+        title: 'Tokens',
+        empty: 'Noch kein Token.',
+        created: 'Erstellt am {date}',
+        expires: 'Läuft ab am {date}',
+        status: {
+          active: 'Aktiv',
+          expired: 'Abgelaufen',
+          revoked: 'Widerrufen',
+        },
+      },
+      mint: {
+        title: 'Token erstellen',
+        name: 'Name',
+        scope: 'Berechtigung',
+        lifetime: 'Gültigkeit',
+        days: {
+          one: '1 Tag',
+          many: '{n} Tage',
+        },
+        submit: 'Token erstellen',
+        busy: 'Das Token wird erstellt',
+        limit:
+          'Sie haben das Limit von {n} Tokens erreicht. Widerrufen Sie eines, um ein weiteres zu erstellen.',
+      },
+      secret: {
+        title: 'Ihr neues Token',
+        warning:
+          'Kopieren Sie es jetzt. Es wird nur einmal angezeigt und lässt sich nicht erneut abrufen.',
+        copy: 'Token kopieren',
+        copied: 'Token kopiert',
+        done: 'Ich habe es kopiert',
+      },
+      copyFailed:
+        'Das Kopieren ist fehlgeschlagen. Markieren Sie den Text und kopieren Sie ihn von Hand.',
+      revoke: {
+        submit: 'Widerrufen',
+        dialogTitle: 'Dieses Token widerrufen?',
+        dialogMessage:
+          'Clients, die {name} nutzen, funktionieren sofort nicht mehr. Das lässt sich nicht rückgängig machen.',
+        confirm: 'Token widerrufen',
+        busy: 'Das Token wird widerrufen',
+      },
+      connect: {
+        title: 'Client verbinden',
+        intro:
+          'Fügen Sie diesen Block der Client-Konfiguration hinzu und ersetzen Sie den Platzhalter durch Ihr Token.',
+        client: 'Client',
+        envHint:
+          'Dieser Block liest das Token aus der Umgebungsvariable {name}. Setzen Sie sie auf Ihr Token.',
+        copy: 'Konfiguration kopieren',
+        copied: 'Konfiguration kopiert',
+      },
+      problem: {
+        failed: 'Die Anfrage ist fehlgeschlagen. Versuchen Sie es erneut.',
+        rateLimited: 'Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut.',
+      },
+    },
   },
 }
 
