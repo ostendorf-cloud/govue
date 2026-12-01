@@ -3826,6 +3826,9 @@ Not in the package: the MCP protocol and its transport, the tools, the per accou
 grants, the migration of an existing token table and switching calbridge to it. Each follows
 as the product's own change.
 
+[MCP access and the account settings page](mcp-access.md) covers the anonymous mode for an app
+without accounts and the shared component that mints a token in the account settings.
+
 ### Component behaviour
 
 - Where behaviour is genuinely hard, a modal's focus trap, a dropdown, a combobox, adopting a
@@ -3906,6 +3909,8 @@ as the product's own change.
   Decided 2026-11-30: it does not. An address with an empty budget costs one lookup per request
   and a correct secret from it still passes. Skipping the lookup would stop guessing from that
   address for good, but it would lock out valid tokens behind a shared address, a proxy or a NAT.
+- How an app without accounts serves MCP, and the shared component for the account settings
+  page. The open questions are in [MCP access](mcp-access.md). The owner reviews them first.
 - What the first version supports for configuration beyond the environment. Nothing reads the
   environment by itself today, and whether that stays absolute is open. The owner decides.
 
