@@ -86,6 +86,11 @@ type config struct {
 	contactFrom string
 	contactTo   []string
 
+	// mcpClientBurst and mcpGlobalBurst are the budgets of the anonymous MCP
+	// endpoint: calls per minute of one client and of every client together.
+	mcpClientBurst int
+	mcpGlobalBurst int
+
 	allowPlainHTTP bool
 
 	// siteDir is the output directory of the prerender step. Empty means the
@@ -207,6 +212,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if len(cfg.contactTo) == 0 {
 		cfg.contactTo = []string{"owner@example.test"}
 	}
+
+	// The budgets of the anonymous MCP endpoint, per minute. The guard has no
+	// default for either, so the example sets them here.
+	cfg.mcpClientBurst = l.Int("MCP_CLIENT_BURST", 30, 1, 100_000)
+	cfg.mcpGlobalBurst = l.Int("MCP_GLOBAL_BURST", 300, 1, 1_000_000)
 
 	cfg.allowPlainHTTP = l.Bool("ALLOW_PLAIN_HTTP", false)
 
