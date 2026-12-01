@@ -166,6 +166,21 @@ export { default as GovueHeader } from './components/GovueHeader.vue'
 export type { NavPlacement } from './components/GovueHeader.vue'
 export { default as GovueInput } from './components/GovueInput.vue'
 export { default as GovueLanguageSwitch } from './components/GovueLanguageSwitch.vue'
+// The MCP client configuration blocks: data and the renderer, never a secret.
+export {
+  MCP_ENDPOINT_SLOT,
+  MCP_TOKEN_PLACEHOLDER,
+  MCP_TOKEN_SLOT,
+  MCP_TOKEN_VARIABLE,
+  mcpClientBlocks,
+  renderMcpClientBlock,
+} from './components/mcpClientBlocks'
+export type {
+  McpBlockLanguage,
+  McpClientBlock,
+  McpClientBlockId,
+  McpTokenSource,
+} from './components/mcpClientBlocks'
 export { default as GovueLegalPage } from './components/GovueLegalPage.vue'
 export { default as GovueLoginForm } from './components/GovueLoginForm.vue'
 export { default as GovueNav } from './components/GovueNav.vue'
