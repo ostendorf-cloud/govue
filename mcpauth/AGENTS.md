@@ -6,7 +6,10 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
 ## Scope
 
 - It holds tokens, the Origin check, the limits and the audit hook, and nothing else.
-- No MCP protocol, no tool, no rule body, no scope list. A product keeps those.
+- No MCP protocol, no tool, no rule body, no scope list. A product keeps those. The one look
+  into a request is the body cap and the first byte: the guard buffers the body once under the
+  product's cap and refuses a JSON-RPC array with 400, and never parses the JSON. A stream, a
+  subscription and a batch inside one tool call stay in the product.
 - No session, no cookie, no CSRF. A bearer token is never a cookie.
 - A new exported name needs a reason in the pull request. The surface is `Config`, `Guard`,
   `New`, `Token`, `Scope`, `Store`, `Recorder`, `AuditEntry`, `Audit`, `FromContext`,
@@ -32,6 +35,10 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
   describe it as a limit on guesses. A valid token never spends from it. Take still answers 429
   when a concurrent request took the last unit between the peek and the spend.
 - The Origin check runs before the budget is peeked at and spends nothing.
+- The body is read once, under a cap the product sets with no default, and the handler gets the
+  same bytes back. In token mode it is read after the token and the call budget, so a request
+  with no valid token never makes the guard buffer anything. The array check looks at the first
+  byte after white space and nothing more. Never add a JSON parse here.
 - An error of `New` names the field and never quotes a value.
 - `Config.OnRefusal` is called once for a token that was looked up and refused: unknown, revoked
   or expired, revoked first. It runs after the lookup, before the failure budget and before the

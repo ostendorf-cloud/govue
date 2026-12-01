@@ -767,6 +767,7 @@ guard, err := mcpauth.New(mcpauth.Config{
     Prefix:         "acme_",                                // every secret starts with it
     FailedAttempts: ratelimit.New(10, time.Minute, 10_000), // per client address
     Calls:          ratelimit.New(60, time.Minute, 10_000), // per token, optional
+    MaxBodyBytes:   64 << 10,                               // body cap, no default
     Origins:        []string{"https://app.example.com"},    // browser origins, none by default
 })
 mux.Handle("POST /mcp", guard.Middleware(mcpHandler))

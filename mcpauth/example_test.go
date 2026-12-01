@@ -54,6 +54,7 @@ func Example() {
 		Logger:         slog.New(slog.DiscardHandler),
 		Prefix:         "acme_",
 		FailedAttempts: ratelimit.New(10, time.Minute, 10_000),
+		MaxBodyBytes:   64 << 10,
 		Origins:        []string{"https://app.example.com"},
 	})
 	if err != nil {

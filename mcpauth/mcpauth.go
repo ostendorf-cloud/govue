@@ -34,6 +34,11 @@
 //     protects a token.
 //  4. A valid token spends from its own call budget, if one is set, and an
 //     empty budget gives 429. Nothing else is limited here.
+//  5. The guard buffers the body once under Config.MaxBodyBytes. A longer body
+//     gets 413. A body whose first byte after white space is "[" is a
+//     JSON-RPC batch and gets 400, because one counted request would run every
+//     message in it. The guard never parses the JSON, and the handler reads
+//     the same bytes. Only a request that passed the steps before is read.
 //
 // The handler behind it reads the token with FromContext, checks its scope
 // with Guard.Allows and records a change with Audit. A scope that falls short
@@ -59,6 +64,10 @@
 // The package imports no session, no CSRF protector and no cookie. A bearer
 // token is never a cookie, so the CSRF check has nothing to do on this
 // endpoint.
+//
+// Beyond the protocol, the guard looks at the first byte of the body and
+// nothing else. A request that opens a stream, a subscription and a batch
+// inside one tool call need the MCP protocol and stay in the product.
 package mcpauth
 
 import (
@@ -175,6 +184,14 @@ type Config struct {
 	// limit. A limit per account or per tool is the product's own use of
 	// ratelimit.
 	Calls *ratelimit.Limiter
+	// MaxBodyBytes is the largest request body the guard passes on, set by the
+	// product with no default. After the token and the call budget have passed,
+	// the guard reads the body once under this cap: a longer one gets 413 and a
+	// body that opens with "[" (a JSON-RPC batch, which would run many calls
+	// for one counted request) gets 400. It looks at the first byte only and
+	// never parses the JSON. The handler behind the guard reads the same bytes.
+	// Required, and positive.
+	MaxBodyBytes int64
 	// Origins lists the browser origins that may call the endpoint, each as
 	// scheme://host[:port]. The match is exact and ignores case. Empty means
 	// no browser origin is allowed. An entry with a path, a wildcard,
@@ -238,6 +255,7 @@ type Guard struct {
 	failures  *ratelimit.Limiter
 	clientIP  *clientip.Resolver
 	calls     *ratelimit.Limiter
+	maxBody   int64
 	origins   map[string]struct{}
 	covers    func(held, need Scope) bool
 	onRefusal func(r *http.Request, f Refusal) error
@@ -256,18 +274,13 @@ func New(cfg Config) (*Guard, error) {
 		return nil, errors.New("mcpauth: FailedAttempts is required, a guard with no failure budget is not offered")
 	case !validPrefix(cfg.Prefix):
 		return nil, errors.New("mcpauth: Prefix must be 1 to 16 letters, digits and underscores")
+	case cfg.MaxBodyBytes < 1:
+		return nil, errors.New("mcpauth: MaxBodyBytes is required and must be positive, a guard with no body cap is not offered")
 	}
 
-	origins := make(map[string]struct{}, len(cfg.Origins))
-	for i, raw := range cfg.Origins {
-		if strings.Contains(raw, "*") {
-			return nil, fmt.Errorf("mcpauth: Origins[%d] must not hold a wildcard", i)
-		}
-		got, err := origin.Normalize(raw)
-		if err != nil {
-			return nil, fmt.Errorf("mcpauth: Origins[%d]: %w", i, err)
-		}
-		origins[got] = struct{}{}
+	origins, err := parseOrigins(cfg.Origins)
+	if err != nil {
+		return nil, err
 	}
 
 	g := &Guard{
@@ -277,6 +290,7 @@ func New(cfg Config) (*Guard, error) {
 		failures:  cfg.FailedAttempts,
 		clientIP:  cfg.ClientIP,
 		calls:     cfg.Calls,
+		maxBody:   cfg.MaxBodyBytes,
 		origins:   origins,
 		covers:    cfg.Covers,
 		onRefusal: cfg.OnRefusal,
@@ -292,6 +306,23 @@ func New(cfg Config) (*Guard, error) {
 		g.now = time.Now
 	}
 	return g, nil
+}
+
+// parseOrigins normalises the list of browser origins. Both modes share it, so
+// the rule stays one. An error names the entry and never quotes it.
+func parseOrigins(list []string) (map[string]struct{}, error) {
+	origins := make(map[string]struct{}, len(list))
+	for i, raw := range list {
+		if strings.Contains(raw, "*") {
+			return nil, fmt.Errorf("mcpauth: Origins[%d] must not hold a wildcard", i)
+		}
+		got, err := origin.Normalize(raw)
+		if err != nil {
+			return nil, fmt.Errorf("mcpauth: Origins[%d]: %w", i, err)
+		}
+		origins[got] = struct{}{}
+	}
+	return origins, nil
 }
 
 func validPrefix(p string) bool {
