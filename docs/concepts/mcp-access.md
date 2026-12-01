@@ -2,7 +2,8 @@
 
 How an app lets a client reach its MCP endpoint, with a token or without one.
 
-Status: accepted by the owner on 2026-12-01, pending the merge of this pull request.
+Status: the design was decided by the owner on 2026-12-01. The wording of the texts is still a
+draft. The document is final once this pull request is merged.
 
 ## Problem
 
@@ -103,8 +104,9 @@ Status: accepted by the owner on 2026-12-01, pending the merge of this pull requ
 
 #### Guard rules
 
-- These rules need no MCP parsing. Decision 10 lets `mcpauth` read the first byte of the body
-  and nothing more. The deadline and the proxy setting are still proposals for the follow-up issue.
+- These rules need no MCP parsing. The guard buffers the body once to apply the cap. Decision 10
+  lets it look at the first byte of that body and nothing more. The deadline and the proxy
+  setting are still proposals for the follow-up issue.
 - Stateless, no stream: only `POST` passes. qarr (README, ADR 0005) and wishlist (ADR 0002)
   already run this way, and wishlist answers `GET` with 405.
 - One body per request, read once.
@@ -361,9 +363,10 @@ reason.
   - wishlist ADR 0002 says "An owner has one live token". That line and the code of wishlist
     pull request 109 change. This is a consequence for wishlist, not a decision of this
     document. ADR 0002 itself names the cost of one token: two clients share one secret.
-- Decision 10, body look: `mcpauth` may read the first byte of the body to refuse a JSON-RPC
-  array, and never parses the JSON.
-  - The scope line in `mcpauth/AGENTS.md` ("No MCP protocol") gains one sentence for it.
+- Decision 10, body look: `mcpauth` may buffer the body under the app's cap and look at its
+  first byte to refuse a JSON-RPC array, and never parses the JSON.
+  - The scope line in `mcpauth/AGENTS.md` ("No MCP protocol") gains one sentence for the body
+    cap and the first byte. The same follow-up adds the array check to token mode.
   - Reason: qarr (`oneMessage`) and wishlist (`internal/mcp/sdk.go`) already carry the same few
     lines, and the array risk holds in token mode as well.
   - Stream and subscription refusals stay in the app.
