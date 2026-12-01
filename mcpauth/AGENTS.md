@@ -10,6 +10,7 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
 - No session, no cookie, no CSRF. A bearer token is never a cookie.
 - A new exported name needs a reason in the pull request. The surface is `Config`, `Guard`,
   `New`, `Token`, `Scope`, `Store`, `Recorder`, `AuditEntry`, `Audit`, `FromContext`,
+  `Refusal`, `RefusalReason` with `ReasonUnknown`, `ReasonRevoked` and `ReasonExpired`,
   `ErrNotFound` and `ErrInvalid`.
 
 ## Constraints
@@ -27,6 +28,14 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
   still passes. Never describe it as a limit on guesses. A valid token never spends from it.
 - The Origin check runs before the token is read and spends nothing.
 - An error of `New` names the field and never quotes a value.
+- `Config.OnRefusal` is called once for a token that was looked up and refused: unknown, revoked
+  or expired, revoked first. It runs after the lookup, before the failure budget and before the
+  refusal is written. It never changes the answer: its error is logged, its panic is recovered
+  and logged by type, and the answer equals the answer without a hook.
+- The hook never gets the secret or the hash. Its request is a copy without `Authorization`,
+  `Proxy-Authorization` and the body, its context has a deadline and no cancellation, and
+  `TokenID` is empty for an unknown token. Never add a field that carries either value, and
+  never pass the original request.
 - `Audit` returns the recorder's own error. The product rolls its change back on it. It refuses a
   nil recorder and, with `ErrInvalid`, a token with no ID or owner, and records nothing.
 

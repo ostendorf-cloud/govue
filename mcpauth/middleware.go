@@ -66,7 +66,8 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 
 // authenticate finds the usable token of a request. Every way to fail is the
 // same false, so the caller cannot tell a missing header from a revoked
-// token.
+// token. A token that was looked up and refused goes to the refusal hook
+// before authenticate returns, so before any refusal is written.
 func (g *Guard) authenticate(r *http.Request) (Token, bool) {
 	kind, value := bearer.Classify(r.Header)
 	if kind != bearer.Bearer {
@@ -81,7 +82,9 @@ func (g *Guard) authenticate(r *http.Request) (Token, bool) {
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
 			g.logger.ErrorContext(r.Context(), "look up an api token", "error", err)
+			return Token{}, false
 		}
+		g.report(r, Refusal{Reason: ReasonUnknown})
 		return Token{}, false
 	}
 	// A token with no id or no owner is a bug of the adapter. It is refused,
@@ -90,7 +93,16 @@ func (g *Guard) authenticate(r *http.Request) (Token, bool) {
 		g.logger.ErrorContext(r.Context(), "look up an api token", "error", "the store returned a token without id or owner")
 		return Token{}, false
 	}
-	return token, token.Usable(g.now())
+	if token.Usable(g.now()) {
+		return token, true
+	}
+	// Revoked wins over expired: the owner's act is the more telling fact.
+	reason := ReasonExpired
+	if token.RevokedAt != nil {
+		reason = ReasonRevoked
+	}
+	g.report(r, Refusal{Reason: reason, TokenID: token.ID})
+	return Token{}, false
 }
 
 // originAllowed applies the Origin rule. A request with no Origin header is

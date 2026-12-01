@@ -25,13 +25,25 @@
 //     is spent after the store lookup. An address with an empty budget still
 //     costs one lookup per request, and a correct secret from it still passes.
 //     The budget turns a 401 into a 429 and limits the noise. The 256 bit
-//     secret is what protects a token.
+//     secret is what protects a token. Config.OnRefusal sees an unknown, a
+//     revoked and an expired token between the lookup and the budget, and
+//     cannot change the answer.
 //  3. A valid token spends from its own call budget, if one is set, and an
 //     empty budget gives 429. Nothing else is limited here.
 //
 // The handler behind it reads the token with FromContext, checks its scope
 // with Guard.Allows and records a change with Audit. A scope that falls short
 // is not a 401: the token is fine and the product says what it may not do.
+//
+// A refused token is recorded through Config.OnRefusal. The hook gets a
+// Refusal with the reason (ReasonUnknown, ReasonRevoked or ReasonExpired) and
+// the token id when the store found the token, and a copy of the request
+// without its Authorization header and body. It never gets the secret or its
+// hash. The guard calls it synchronously, once per refused token, so it must
+// be fast. Its error is logged and its panic is recovered, and neither changes
+// the answer, which is the same for every reason. The product stores the
+// record. A missing header, a malformed secret and a store error are not
+// refused tokens and are not reported.
 //
 // The package imports no session, no CSRF protector and no cookie. A bearer
 // token is never a cookie, so the CSRF check has nothing to do on this
@@ -46,6 +58,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -161,6 +174,30 @@ type Config struct {
 	// need. Nil means the scopes must be equal. A product where write
 	// includes read passes its own rule.
 	Covers func(held, need Scope) bool
+	// OnRefusal is called once for every token the guard refuses after the
+	// store lookup: unknown, revoked and expired. Nil sets no hook and the
+	// guard behaves as without one. A request with no usable header, a secret
+	// of the wrong shape, a store error and a row without id or owner are not
+	// reported, because no token was found or judged.
+	//
+	// The hook runs before the failed attempt budget is spent and before the
+	// refusal is written, so it is called also for an address with an empty
+	// budget. A client can make it run once per request with an unknown
+	// secret, so a product that writes a row per call limits that itself, for
+	// example by ignoring ReasonUnknown.
+	//
+	// The request is a copy without the Authorization and Proxy-Authorization
+	// headers and without a body, and the hook must treat it as read only. Its
+	// context carries the values of the request, a deadline of two seconds
+	// and no cancellation, so a record is written when the client has gone.
+	// The hook never receives the secret or its hash.
+	//
+	// The guard calls the hook synchronously, so the client waits for it. It
+	// must be fast and must honour its context: one that ignores the context
+	// holds the request for as long as it blocks. An error is logged and a
+	// panic is recovered and logged by its type. Neither changes the answer,
+	// which is the same bytes for every reason.
+	OnRefusal func(r *http.Request, f Refusal) error
 	// Now is the clock tokens are checked and minted against. Nil is
 	// time.Now.
 	Now func() time.Time
@@ -169,15 +206,16 @@ type Config struct {
 // Guard authenticates the requests of an MCP endpoint and mints and revokes
 // its tokens. It is safe for concurrent use.
 type Guard struct {
-	store    Store
-	logger   *slog.Logger
-	prefix   string
-	failures *ratelimit.Limiter
-	clientIP *clientip.Resolver
-	calls    *ratelimit.Limiter
-	origins  map[string]struct{}
-	covers   func(held, need Scope) bool
-	now      func() time.Time
+	store     Store
+	logger    *slog.Logger
+	prefix    string
+	failures  *ratelimit.Limiter
+	clientIP  *clientip.Resolver
+	calls     *ratelimit.Limiter
+	origins   map[string]struct{}
+	covers    func(held, need Scope) bool
+	onRefusal func(r *http.Request, f Refusal) error
+	now       func() time.Time
 }
 
 // New validates cfg and returns the guard. An error names the field and
@@ -207,15 +245,16 @@ func New(cfg Config) (*Guard, error) {
 	}
 
 	g := &Guard{
-		store:    cfg.Store,
-		logger:   cfg.Logger,
-		prefix:   cfg.Prefix,
-		failures: cfg.FailedAttempts,
-		clientIP: cfg.ClientIP,
-		calls:    cfg.Calls,
-		origins:  origins,
-		covers:   cfg.Covers,
-		now:      cfg.Now,
+		store:     cfg.Store,
+		logger:    cfg.Logger,
+		prefix:    cfg.Prefix,
+		failures:  cfg.FailedAttempts,
+		clientIP:  cfg.ClientIP,
+		calls:     cfg.Calls,
+		origins:   origins,
+		covers:    cfg.Covers,
+		onRefusal: cfg.OnRefusal,
+		now:       cfg.Now,
 	}
 	if g.clientIP == nil {
 		g.clientIP = clientip.NewResolver(nil)
