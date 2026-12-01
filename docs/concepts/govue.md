@@ -3789,14 +3789,19 @@ tool, no rule body and no list of scopes. Issue 294 is the origin.
   the operator learns the fault. This hides a database outage as an authentication failure, and
   the log is the place to see it.
 - Failed attempts. Each failure spends one from a `ratelimit.Limiter` keyed by the client
-  address, resolved by `clientip`. The budget is spent after the store lookup. An empty budget
-  turns the 401 into a 429 with `Retry-After` and nothing more: an address with an empty budget
-  still costs one lookup per request, and a correct secret from it still passes. So the budget
-  limits the noise and is no limit on guesses or lookups. The 256 bit secret is what protects a
-  token. A valid token spends nothing, so a person is not locked out by an address that guesses.
-  A store error counts as a failure too. `FailedAttempts` is required, because a guard with no
-  failure budget is not offered. With a nil `Config.ClientIP` no proxy is trusted, so a product
-  behind a reverse proxy sets it, otherwise every client shares one budget.
+  address, resolved by `clientip`. The budget is spent after the store lookup. Before the token
+  is read, the guard peeks at the budget with `ratelimit.Peek`. An empty budget gives the 429
+  with `Retry-After` and nothing more, without a store lookup, whatever the request carries.
+  A blocked request spends nothing, so it never pushes the refill out. The answer is the same
+  bytes as any other 429 of an empty budget, so the guard stays no oracle for token existence.
+  The budget limits the noise and the lookups of an address that is already blocked. It is no
+  limit on guesses: the 256 bit secret is what protects a token. A valid token spends nothing.
+  The price is accepted: a valid token behind an exhausted address, a shared proxy or a NAT,
+  gets the 429 until the budget refills. Peek and Take share no lock, so a concurrent request can
+  take the last unit between them, and the 401 of that request becomes a 429. A store error
+  counts as a failure too. `FailedAttempts` is required, because a guard with no failure budget
+  is not offered. With a nil `Config.ClientIP` no proxy is trusted, so a product behind a reverse
+  proxy sets it, otherwise every client shares one budget.
 - Calls per token. `Config.Calls` is an optional limiter keyed by the token id. A budget per
   account or per tool is the product's own use of `ratelimit` and not part of the guard. The
   per token limit is the one addition over what calbridge built, asked for by issue 294.
@@ -3823,26 +3828,37 @@ tool, no rule body and no list of scopes. Issue 294 is the origin.
   `ErrInvalid`, because an entry that names nobody accounts for nothing.
 - Refused tokens. `Config.OnRefusal` is an optional hook, `func(r *http.Request, f Refusal) error`,
   for the product's audit row of a token that was looked up and refused (issue 325). `Refusal`
-  holds the reason, one of the fixed strings `unknown`, `revoked` and `expired`, and the token id.
-  The id is empty for an unknown token, because the store found nothing to name. A token that is
-  revoked and expired is reported as revoked. A missing header, a secret of the wrong shape, a
-  store error and a row without id or owner are not reported: no token was judged. The guard
-  stores nothing, the product writes the row.
+  holds the reason, one of the fixed strings `unknown`, `revoked`, `expired` and `blocked`, and
+  the token id. The id is empty for an unknown token, because the store found nothing to name,
+  and for a blocked request, because no lookup ran. A token that is revoked and expired is
+  reported as revoked. `blocked` is the reason of a request from an address with an empty failure
+  budget (issue 326). The guard answers it with the 429 before it reads the token, so the request
+  may carry no token, a malformed one or a valid one. A missing header, a secret of the wrong
+  shape, a store error and a row without id or owner are not reported: no token was judged,
+  unless the address was blocked. The guard stores nothing, the product writes the row.
+  - New value. `ReasonBlocked` is a new exported constant. A product that switches on the reason
+    gets a fourth value, and one that stores the reason stores `blocked`.
   - The hook never receives the secret or its hash. The request is a copy without the
     `Authorization` and `Proxy-Authorization` headers and without the body, and the guard does
     not touch the original.
-  - Order. The hook runs after the store lookup and before the failed attempt budget is spent.
-    So a revoked token used from an address with an empty budget is still recorded, and the
-    record never depends on the answer. The price is that a client can run the hook once per
-    request with an unknown secret, as it can cost one lookup per request. A product that writes
-    a row per call bounds that itself.
+  - Order. For a token that was looked up, the hook runs after the store lookup and before the
+    failed attempt budget is spent. For a blocked request it runs before the 429 is written, and
+    no lookup has run. Either way it runs before the refusal is written, so the record never
+    depends on the answer. A revoked token used from an address with an empty budget is no longer
+    recorded as revoked: the guard never looked it up, so the record is `blocked` with no token
+    id. The price is that a client can run the hook once per request with an unknown secret, and
+    a blocked client once per request with anything. A product must not write one audit row per
+    blocked request. It bounds the load itself and filters on the empty token id at the drain,
+    as it does for `unknown`.
   - Same work for every reason. The hook runs inside the request, so its run time is part of the
     response time, and work that depends on the reason would tell a client which reason applied.
     This is the timing rule of the guard: no refusal tells a revoked token from an unknown one.
-    The hook does the same work for `unknown`, `revoked` and `expired`, for example it hands the
-    `Refusal` to a bounded queue that every reason passes through, and a worker writes the rows.
-    A product that wants fewer `unknown` rows filters them later, outside the request, for
-    example when the queue is drained.
+    The hook does the same work for `unknown`, `revoked`, `expired` and `blocked`, for example it
+    hands the `Refusal` to a bounded queue that every reason passes through, and a worker writes
+    the rows. A product that wants fewer `unknown` and `blocked` rows filters them later, outside
+    the request, for example when the queue is drained. The rule means the same work in the hook.
+    It is no claim of equal run time of the whole request: the blocked path skips the lookup by
+    design, so it answers faster than a token that was looked up.
   - The answer is the same bytes for every reason and for every hook outcome. The hook returns
     nothing the guard acts on. An error is logged. A panic is recovered, `http.ErrAbortHandler`
     included, and logged by its type, because the value can hold anything the hook touched.
@@ -3938,9 +3954,11 @@ without accounts and the shared component that mints a token in the account sett
   prefixes it knows, `android:apk-key-hash:` among them. Next step: decide when the first
   Android app needs it, probably as a separate `Config` field that feeds `RPOpaqueOrigins`.
 - Whether `mcpauth` skips the store lookup when the failure budget of an address is empty.
-  Decided 2026-11-30: it does not. An address with an empty budget costs one lookup per request
-  and a correct secret from it still passes. Skipping the lookup would stop guessing from that
-  address for good, but it would lock out valid tokens behind a shared address, a proxy or a NAT.
+  Decided 2026-12-01: it does. This replaces the decision of 2026-11-30, which kept the lookup so
+  that a correct secret from an exhausted address still passed. The owner chose the cheaper
+  guard: a blocked address costs no store lookup, and the hook reports it as `blocked`. The
+  accepted consequence is that a valid token behind an exhausted address, a shared proxy or a
+  NAT gets the 429 until the budget refills.
 - What the first version supports for configuration beyond the environment. Nothing reads the
   environment by itself today, and whether that stays absolute is open. The owner decides.
 

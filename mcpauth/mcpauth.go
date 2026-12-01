@@ -50,8 +50,11 @@
 // different time for it, and the same work in the hook is all the rule asks
 // for. Its error is logged and its panic is recovered, and neither changes
 // the answer, which is the same 401 for every token reason and the same 429
-// as any other empty budget gives. The product stores the record. A missing header, a malformed secret and a store error
-// are not refused tokens and are not reported, unless the address was blocked.
+// as any other empty budget gives. The product stores the record, and never
+// one row per blocked request: it filters ReasonBlocked and ReasonUnknown,
+// which have no token id, when it drains its queue. A missing header, a
+// malformed secret and a store error are not refused tokens and are not
+// reported, unless the address was blocked.
 //
 // The package imports no session, no CSRF protector and no cookie. A bearer
 // token is never a cookie, so the CSRF check has nothing to do on this
