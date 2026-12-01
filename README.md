@@ -791,8 +791,9 @@ secret, token, err := guard.Mint(ctx, mcpauth.Token{Owner: userID, Name: "laptop
 - `Config.OnRefusal` is called once for a token that was looked up and refused, with the
   reason (`unknown`, `revoked` or `expired`), the token id when the store found one, and a copy of the
   request without its `Authorization` header and body. It never gets the secret or its hash. It
-  runs synchronously before the refusal is written, so it must be fast. An error or a panic of
-  the hook changes nothing in the answer.
+  runs synchronously before the refusal is written, so it must be fast and must do the same work
+  for every reason, for example hand the entry to a bounded queue. An error or a panic of the
+  hook changes nothing in the answer.
 
 The package doc and `docs/concepts/govue.md#mcp-endpoint-guard` have the full contract.
 

@@ -3835,7 +3835,14 @@ tool, no rule body and no list of scopes. Issue 294 is the origin.
     So a revoked token used from an address with an empty budget is still recorded, and the
     record never depends on the answer. The price is that a client can run the hook once per
     request with an unknown secret, as it can cost one lookup per request. A product that writes
-    a row per call limits that itself, for example by ignoring `unknown`.
+    a row per call bounds that itself.
+  - Same work for every reason. The hook runs inside the request, so its run time is part of the
+    response time, and work that depends on the reason would tell a client which reason applied.
+    This is the timing rule of the guard: no refusal tells a revoked token from an unknown one.
+    The hook does the same work for `unknown`, `revoked` and `expired`, for example it hands the
+    `Refusal` to a bounded queue that every reason passes through, and a worker writes the rows.
+    A product that wants fewer `unknown` rows filters them later, outside the request, for
+    example when the queue is drained.
   - The answer is the same bytes for every reason and for every hook outcome. The hook returns
     nothing the guard acts on. An error is logged. A panic is recovered, `http.ErrAbortHandler`
     included, and logged by its type, because the value can hold anything the hook touched.

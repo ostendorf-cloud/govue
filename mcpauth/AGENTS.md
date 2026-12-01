@@ -32,6 +32,9 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
   or expired, revoked first. It runs after the lookup, before the failure budget and before the
   refusal is written. It never changes the answer: its error is logged, its panic is recovered
   and logged by type, and the answer equals the answer without a hook.
+- The hook is synchronous, so its run time is part of the response time. Its work must not depend
+  on the reason, in line with the timing rule above. Docs and examples show a bounded queue every
+  reason passes through, never a filter on a reason inside the hook.
 - The hook never gets the secret or the hash. Its request is a copy without `Authorization`,
   `Proxy-Authorization` and the body, its context has a deadline and no cancellation, and
   `TokenID` is empty for an unknown token. Never add a field that carries either value, and

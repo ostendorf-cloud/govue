@@ -40,10 +40,11 @@
 // the token id when the store found the token, and a copy of the request
 // without its Authorization header and body. It never gets the secret or its
 // hash. The guard calls it synchronously, once per refused token, so it must
-// be fast. Its error is logged and its panic is recovered, and neither changes
-// the answer, which is the same for every reason. The product stores the
-// record. A missing header, a malformed secret and a store error are not
-// refused tokens and are not reported.
+// be fast and must do the same work for every reason, because its run time is
+// part of the response time. Its error is logged and its panic is recovered,
+// and neither changes the answer, which is the same for every reason. The
+// product stores the record. A missing header, a malformed secret and a store
+// error are not refused tokens and are not reported.
 //
 // The package imports no session, no CSRF protector and no cookie. A bearer
 // token is never a cookie, so the CSRF check has nothing to do on this
@@ -183,8 +184,15 @@ type Config struct {
 	// The hook runs before the failed attempt budget is spent and before the
 	// refusal is written, so it is called also for an address with an empty
 	// budget. A client can make it run once per request with an unknown
-	// secret, so a product that writes a row per call limits that itself, for
-	// example by ignoring ReasonUnknown.
+	// secret, so a product that writes a row per call bounds that itself.
+	//
+	// The hook runs inside the request, so its run time is part of the
+	// response time. Its work must not depend on the reason, or the response
+	// time tells a client which reason applied. Do the same work for every
+	// reason, for example hand the Refusal to a bounded queue that every
+	// reason passes through and write the rows from a worker. A product that
+	// wants fewer rows for ReasonUnknown filters them later, outside the
+	// request, for example when the queue is drained.
 	//
 	// The request is a copy without the Authorization and Proxy-Authorization
 	// headers and without a body, and the hook must treat it as read only. Its
