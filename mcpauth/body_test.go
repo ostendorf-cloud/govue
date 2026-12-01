@@ -87,9 +87,23 @@ func tokenBodyMode() bodyMode {
 	}}
 }
 
+// anonymousBodyMode is the anonymous guard with the body cap testMaxBody. Its
+// budgets are generous, so only the body decides.
+func anonymousBodyMode() bodyMode {
+	return bodyMode{name: "anonymous mode", serve: func(t *testing.T, p *probe, body io.Reader) *httptest.ResponseRecorder {
+		t.Helper()
+		a := newAnon(t)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", body)
+		req.RemoteAddr = anonRemote
+		rec := httptest.NewRecorder()
+		a.guard.Middleware(p).ServeHTTP(rec, req)
+		return rec
+	}}
+}
+
 // bodyModes lists the modes the body rules hold in.
 func bodyModes() []bodyMode {
-	return []bodyMode{tokenBodyMode()}
+	return []bodyMode{tokenBodyMode(), anonymousBodyMode()}
 }
 
 func TestMiddleware_Body(t *testing.T) {

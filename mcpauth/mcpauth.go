@@ -68,6 +68,15 @@
 // Beyond the protocol, the guard looks at the first byte of the body and
 // nothing else. A request that opens a stream, a subscription and a batch
 // inside one tool call need the MCP protocol and stay in the product.
+//
+// A product with no accounts uses Anonymous instead of Guard. NewAnonymous
+// takes no store and reads no token. Its middleware applies the Origin rule,
+// allows POST only, spends one unit from the budget of the client and one from
+// a global budget, buffers the body under the same cap and refuses a batch the
+// same way, then gives the handler a deadline per call. The product builds
+// both budgets, sets the cap and the deadline, and says either which proxies it
+// trusts for X-Forwarded-For or that it faces its clients directly. None of
+// them has a default, and NewAnonymous refuses a config that leaves one out.
 package mcpauth
 
 import (
