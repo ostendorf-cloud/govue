@@ -3874,8 +3874,37 @@ Not in the package: the MCP protocol and its transport, the tools, the per accou
 grants, the migration of an existing token table and switching calbridge to it. Each follows
 as the product's own change.
 
-[MCP access and the account settings page](mcp-access.md) covers the anonymous mode for an app
-without accounts and the shared component that mints a token in the account settings.
+[MCP access and the account settings page](mcp-access.md) records the decisions behind the two
+parts that shipped after the token guard. The rules for changing them live in
+`mcpauth/AGENTS.md` and `AGENTS.md`.
+
+- Anonymous mode (pull request 339). `NewAnonymous` and `Anonymous.Middleware` guard an endpoint
+  for a product with no accounts. There is no token, no store, no audit and no identity. A product
+  with accounts uses `Guard`.
+  - Order. Origin (403), method (only `POST`, else 405 with `Allow`), the budget of the client
+    (429), the global budget (429), then the body (413 over the cap, 400 for a JSON-RPC array).
+    The client budget comes first because `Take` always spends: with the global budget first, one
+    address over its own limit would still drain it.
+  - Required, no default: `PerClient`, `Global` (two different limiters), `MaxBodyBytes`,
+    `CallTimeout`, and exactly one of `TrustedProxies` and `Direct`. `Origins` is optional, and a
+    request with no Origin passes.
+  - The budget key is `clientip.Key` of the resolved address, and the global budget is one key.
+    The guard builds the resolver itself, so it refuses a trusted list that is empty, holds an
+    invalid prefix or covers a whole address family, for example a `/0` or two `/1` that meet.
+  - The next handler gets a context that ends `CallTimeout` after the guard let the request
+    through. It is cooperative: a handler that ignores its context runs on, and the server write
+    timeout stays the hard bound.
+  - The limits are per process, an address is not a person, and a budget limits load without
+    stopping a client with many addresses. There is no revocation and no audit per caller.
+- Tool policy. The guard never sees a tool, so a product applies this itself. An anonymous
+  endpoint offers read only tools by default. A tool that writes needs an ADR in the product that
+  names the tool and its cost. A tool never reads or changes the data of one owner.
+- `GovueMcpAccess` (pull request 338) is the MCP section of an account settings page, for an app
+  in token mode. It takes no `client` and makes no request: the app passes the endpoint, the tools,
+  the scopes, the tokens, `maxTokens` and `lifetimes`, runs `mint` and `revoke` itself and reports
+  the result through `busy`, `problem` and `secret`. The secret is a prop, shown once in memory
+  only. The client blocks come from `mcpClientBlocks.ts`, and they hold a placeholder, never a
+  token. The texts are under `govue.mcp`.
 
 ### Component behaviour
 
