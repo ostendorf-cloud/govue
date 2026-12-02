@@ -90,6 +90,10 @@ type config struct {
 	// endpoint: calls per minute of one client and of every client together.
 	mcpClientBurst int
 	mcpGlobalBurst int
+	// mcpDirect says the example faces its clients with no proxy in front. It
+	// is explicit: with no TRUSTED_PROXIES the example does not start unless
+	// MCP_DIRECT is true.
+	mcpDirect bool
 
 	allowPlainHTTP bool
 
@@ -217,6 +221,18 @@ func loadConfig(getenv func(string) string) (config, error) {
 	// default for either, so the example sets them here.
 	cfg.mcpClientBurst = l.Int("MCP_CLIENT_BURST", 30, 1, 100_000)
 	cfg.mcpGlobalBurst = l.Int("MCP_GLOBAL_BURST", 300, 1, 1_000_000)
+
+	// The guard keys its budgets by client address, so it must know whether a
+	// proxy stands in front. No implicit choice: a deployment behind a proxy
+	// that forgets TRUSTED_PROXIES would give every client one key. The names
+	// of the variables are in the errors, never their values.
+	cfg.mcpDirect = l.Bool("MCP_DIRECT", false)
+	switch {
+	case len(cfg.trustedProxies) == 0 && !cfg.mcpDirect:
+		fail(errors.New("TRUSTED_PROXIES or MCP_DIRECT=true is required, the MCP endpoint must know whether a proxy stands in front"))
+	case len(cfg.trustedProxies) > 0 && cfg.mcpDirect:
+		fail(errors.New("TRUSTED_PROXIES and MCP_DIRECT exclude each other"))
+	}
 
 	cfg.allowPlainHTTP = l.Bool("ALLOW_PLAIN_HTTP", false)
 

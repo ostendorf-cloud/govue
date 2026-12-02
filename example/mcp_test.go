@@ -55,8 +55,10 @@ func TestMCP_Anonymous(t *testing.T) {
 		{name: "a ping", method: http.MethodPost, body: ping, want: http.StatusOK},
 		{name: "an unknown method", method: http.MethodPost, body: `{"jsonrpc":"2.0","id":1,"method":"x"}`, want: http.StatusOK},
 		{
-			name: "a listed origin", method: http.MethodPost, body: ping, want: http.StatusOK,
-			mod: func(r *http.Request) { r.Header.Set("Origin", "https://app.example.test") },
+			// ALLOWED_ORIGINS lists this origin for the rest of the example. The MCP
+			// guard takes no origins, because no CORS is wired for the endpoint.
+			name: "an origin the site lists elsewhere", method: http.MethodPost, body: ping, want: http.StatusForbidden,
+			wantCode: "permission_denied", mod: func(r *http.Request) { r.Header.Set("Origin", "https://app.example.test") },
 		},
 		{
 			name: "an unlisted origin", method: http.MethodPost, body: ping, want: http.StatusForbidden,
@@ -150,7 +152,9 @@ func TestMCP_ProxySetting(t *testing.T) {
 
 	t.Run("a trusted proxy lends the forwarded client as the key", func(t *testing.T) {
 		t.Parallel()
-		a, _ := newTestAppEnv(t, 1000, map[string]string{"TRUSTED_PROXIES": "10.0.0.0/8", "MCP_CLIENT_BURST": "1"})
+		a, _ := newTestAppEnv(t, 1000, map[string]string{
+			"TRUSTED_PROXIES": "10.0.0.0/8", "MCP_DIRECT": "", "MCP_CLIENT_BURST": "1",
+		})
 		forwarded := func(client string) func(*http.Request) {
 			return func(r *http.Request) { r.Header.Set("X-Forwarded-For", client) }
 		}
@@ -183,6 +187,7 @@ func TestMCP_ProxySetting(t *testing.T) {
 		t.Parallel()
 		env := testEnv(t, 1000)
 		env["TRUSTED_PROXIES"] = "0.0.0.0/0"
+		env["MCP_DIRECT"] = ""
 		cfg, err := loadConfig(func(key string) string { return env[key] })
 		if err != nil {
 			t.Fatalf("loadConfig: %v", err)
@@ -191,6 +196,40 @@ func TestMCP_ProxySetting(t *testing.T) {
 			t.Fatal("newApp accepted a trusted proxy list that covers every address")
 		}
 	})
+}
+
+// The example never picks the proxy setting for itself: either the proxies are
+// listed or MCP_DIRECT says there is none.
+func TestLoadConfig_MCPProxyChoice(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		ok   bool
+	}{
+		{name: "direct only", env: map[string]string{"MCP_DIRECT": "true"}, ok: true},
+		{name: "proxies only", env: map[string]string{"MCP_DIRECT": "", "TRUSTED_PROXIES": "10.0.0.0/8"}, ok: true},
+		{name: "neither", env: map[string]string{"MCP_DIRECT": ""}},
+		{name: "direct switched off and no proxies", env: map[string]string{"MCP_DIRECT": "false"}},
+		{name: "both", env: map[string]string{"MCP_DIRECT": "true", "TRUSTED_PROXIES": "10.0.0.0/8"}},
+		{name: "not a bool", env: map[string]string{"MCP_DIRECT": "maybe"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := testEnv(t, 1000)
+			for k, v := range tc.env {
+				env[k] = v
+			}
+			_, err := loadConfig(func(key string) string { return env[key] })
+			if (err == nil) != tc.ok {
+				t.Fatalf("loadConfig error = %v, want ok = %v", err, tc.ok)
+			}
+			if err != nil && !strings.Contains(err.Error(), "MCP_DIRECT") {
+				t.Errorf("error does not name MCP_DIRECT: %v", err)
+			}
+		})
+	}
 }
 
 func TestLoadConfig_MCPBudgets(t *testing.T) {

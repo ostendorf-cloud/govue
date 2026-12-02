@@ -59,6 +59,9 @@ func testEnv(t *testing.T, rateLimitBurst int) map[string]string {
 		"ALLOWED_ORIGINS":    "https://app.example.test",
 		"RATE_LIMIT_BURST":   strconv.Itoa(rateLimitBurst),
 		"RATE_LIMIT_PER":     "1m",
+		// The example refuses to start with neither TRUSTED_PROXIES nor
+		// MCP_DIRECT. A test that sets TRUSTED_PROXIES clears this one.
+		"MCP_DIRECT": "true",
 	}
 }
 

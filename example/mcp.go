@@ -42,22 +42,23 @@ const (
 // account and no token, which a product with no sign in offers. The app sets
 // every number, the guard has no default for any of them.
 //
-// The proxy setting follows TRUSTED_PROXIES like the rest of the example. With
-// proxies listed, the guard trusts X-Forwarded-For from them. With none, the
-// example faces its clients itself, and Direct says so on purpose. A product
-// behind a proxy that forgets to list it gives every client one budget key.
+// The proxy setting is explicit. TRUSTED_PROXIES lists the proxies whose
+// X-Forwarded-For the guard trusts. MCP_DIRECT=true says the example faces its
+// clients itself. loadConfig refuses a start with neither, so a product behind
+// a proxy that forgets to list it never gives every client one budget key.
+//
+// The guard gets no origins. The example wires no CORS for the endpoint, so a
+// browser page could not read an answer anyway, and the guard still refuses a
+// request that carries any Origin header with 403. A product that serves a
+// browser client lists its origins here and wires CORS for the path.
 func (a *app) buildMCP() error {
 	cfg := mcpauth.AnonymousConfig{
-		PerClient:    ratelimit.New(a.cfg.mcpClientBurst, mcpClientPer, mcpMaxClients),
-		Global:       ratelimit.New(a.cfg.mcpGlobalBurst, mcpGlobalPer, 1),
-		MaxBodyBytes: mcpMaxBody,
-		CallTimeout:  mcpCallTimeout,
-		Origins:      a.cfg.allowedOrigins,
-	}
-	if len(a.cfg.trustedProxies) > 0 {
-		cfg.TrustedProxies = a.cfg.trustedProxies
-	} else {
-		cfg.Direct = true
+		PerClient:      ratelimit.New(a.cfg.mcpClientBurst, mcpClientPer, mcpMaxClients),
+		Global:         ratelimit.New(a.cfg.mcpGlobalBurst, mcpGlobalPer, 1),
+		MaxBodyBytes:   mcpMaxBody,
+		CallTimeout:    mcpCallTimeout,
+		TrustedProxies: a.cfg.trustedProxies,
+		Direct:         a.cfg.mcpDirect,
 	}
 	guard, err := mcpauth.NewAnonymous(cfg)
 	if err != nil {
