@@ -172,9 +172,9 @@ type Config struct {
 	// means [DefaultPendingTTL].
 	PendingTTL time.Duration
 	// MaxSendsPerAddress bounds the confirmation mails to one mailbox per
-	// counting period, which is PendingTTL long. The mailbox is the address
-	// in lower case without a "+tag", see the package doc for what is not
-	// folded. Zero means [DefaultMaxSendsPerAddress].
+	// counting period, which is PendingTTL long. The mailbox is the one of
+	// [mail.MailboxKey], see the package doc for what is not folded. Zero
+	// means [DefaultMaxSendsPerAddress].
 	MaxSendsPerAddress int
 	// ResendInterval is the least time between two confirmation mails to one
 	// mailbox. Zero means [DefaultResendInterval].

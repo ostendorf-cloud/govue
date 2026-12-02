@@ -201,8 +201,10 @@ repeated here.
   builds on the same packages as `contact` and never imports `session` or `database`. `Request`
   answers the same 200 for every address, takes the global ceiling before the state is known,
   runs the same two store updates for every address and sends the confirmation mail after the
-  answer. The send limit is a counter per mailbox (lower case, `+tag` removed, dots not folded),
-  the entry stays per full address. Every mail leaves through one function that takes a
+  answer. The send limit is a counter per `mail.MailboxKey` of the address, keyed by its HMAC,
+  and the entry stays per full address. A provider off the fold list of `mail.MailboxKey` keeps
+  its dots and its `+tag`, so its variants get a budget each and the bound per inbox is the
+  global ceiling. Every mail leaves through one function that takes a
   `recipient`, which only a pending entry (confirmation) or a confirmed entry (mailing) yields,
   and carries the unsubscribe link and `List-Unsubscribe` with `List-Unsubscribe-Post`.
   Confirmation tokens are random and stored as a hash, unsubscribe tokens are an HMAC of the

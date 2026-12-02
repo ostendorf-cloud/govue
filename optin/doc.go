@@ -32,13 +32,17 @@
 //     10 minutes, per mailbox (MaxSendsPerAddress, PendingTTL and
 //     ResendInterval by default), counted in the store. The period is a fixed
 //     window, and the time of the last mail carries over into the next
-//     period, so the 10 minutes also hold at the boundary. The mailbox is the address in lower case with a "+tag"
-//     at the end of the local part removed, so ada+1@ and Ada+2@ share one
-//     budget. Dots, as Gmail ignores them, and other provider specific
-//     aliases are not folded: such variants reach one inbox with a budget
-//     each, and the real bound per inbox is then the global ceiling, 50 per
-//     hour per process by default. The counter outlives an unsubscribe until
-//     its period ends. A per client limit and the global ceiling come on top.
+//     period, so the 10 minutes also hold at the boundary. The mailbox is
+//     the key of [mail.MailboxKey]: the address in lower case, and for a
+//     provider on its list the "+tag" and the dots of the local part
+//     removed, so Ada.Quill+1@gmail.com and adaquill@gmail.com share one
+//     budget. Every other domain keeps its local part as written, with its
+//     dots and its "+tag", so ada+1@ and ada+2@ at such a domain get a budget
+//     each, and so do the dotted variants of an address at a provider that
+//     ignores dots but is not on the list. For those variants the real bound
+//     per inbox is the global ceiling, 50 per hour per process by default.
+//     The counter outlives an unsubscribe until its period ends. A per client
+//     limit and the global ceiling come on top.
 //   - The consent box must be true. The stored record is
 //     Config.ConsentVersion and the times, the box itself is a claim of the
 //     client.
@@ -55,11 +59,11 @@
 //     consent text version of the site, the page language hint, and while
 //     unconfirmed the hash of the newest confirmation token.
 //   - Stored per mailbox, while its counting period runs (48 hours by
-//     default, plus at most 10 minutes after the last mail): a send counter, keyed by a keyed hash (HMAC-SHA-256) of
-//     the mailbox, with the number of confirmation mails, the time of the
-//     last one and the start of the counting period. It holds no address,
-//     but the site can recompute the hash from one, so it is pseudonymous
-//     data.
+//     default, plus at most 10 minutes after the last mail): a send counter,
+//     keyed by a keyed hash (HMAC-SHA-256) of the [mail.MailboxKey] of the
+//     address, with the number of confirmation mails, the time of the last
+//     one and the start of the counting period. It holds no address, but the
+//     site can recompute the hash from one, so it is pseudonymous data.
 //   - Not stored: no IP address, no user agent, no name, no referrer, no
 //     cookie, no browser storage.
 //   - Retention: an unconfirmed entry is deleted when its pending period
