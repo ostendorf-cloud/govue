@@ -39,7 +39,9 @@
 //     budget. Every other domain keeps its local part as written, with its
 //     dots and its "+tag", so ada+1@ and ada+2@ at such a domain get a budget
 //     each, and so do the dotted variants of an address at a provider that
-//     ignores dots but is not on the list. For those variants the real bound
+//     ignores dots but is not on the list. The earlier release folded the
+//     "+tag" for every domain, so this loosens it for the tag variants at an
+//     unlisted domain. For those variants the real bound
 //     per inbox is the global ceiling, 50 per hour per process by default.
 //     The counter outlives an unsubscribe until its period ends. A per client
 //     limit and the global ceiling come on top.

@@ -3709,17 +3709,22 @@ try {
 - Honest limit: a provider off the list of `mail.MailboxKey` is not folded, not even by `+tag`.
   `ada+1@x` and `ada+2@x` at such a domain get a budget each, and so do `a.da@x` and `ada@x` at
   a provider that ignores dots. The real bound per inbox is then the global ceiling, 50
-  confirmation mails per hour per process by default, not 3 per counting period. Folding every
+  confirmation mails per hour per process by default, not 3 per counting period. Most large
+  providers accept `+tag`, so for most real inboxes the per mailbox bound becomes the global
+  ceiling until those providers join the list. Folding every
   domain would merge distinct mailboxes at providers where dots or a plus sign matter. A
   provider joins the list in `mail.MailboxKey` with a source for each rule, and `optin` follows
   it without a change.
 - Upgrade from the earlier key, which was lower case with a `+tag` removed for every domain and
   no dots folded. A counter written under it is read again only when both keys give the same
-  text: a Gmail address without a dot, and an address at any other domain without a `+tag`. Any
-  other counter, such as the one of `a.da@gmail.com`, sits under a hash that is never looked up
-  again, and the purge deletes it by state and time, never by key, once its period has ended and
-  its last mail is 10 minutes old. Until then a dotted Gmail address, or a tagged address at an
-  unlisted domain, starts a new counter and so gets one fresh budget in that period.
+  text: a Gmail address without a dot, and an address at any other domain without a `+tag`. The
+  counter of a dotted Gmail address, such as `a.da@gmail.com`, sits under a hash that is never
+  looked up again. A tag counter at an unlisted domain sits under the hash of the plain address,
+  so `ada@x` reads it again and inherits the sends of `ada+1@x` and its other tagged spellings.
+  That is stricter, not looser. The purge deletes either counter by state and time, never by
+  key, once its period has ended and its last mail is 10 minutes old. Until then a dotted Gmail
+  address, or a tagged address at an unlisted domain, starts a new counter and so gets one
+  fresh budget in that period.
 - Global: a ceiling of 50 confirmation mails per hour, per process, never refunded, as in
   `contact`.
 - Confirm has a per client limit as well, 10 per minute. With 256 bits a token cannot be

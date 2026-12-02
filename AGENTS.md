@@ -204,7 +204,8 @@ repeated here.
   answer. The send limit is a counter per `mail.MailboxKey` of the address, keyed by its HMAC,
   and the entry stays per full address. A provider off the fold list of `mail.MailboxKey` keeps
   its dots and its `+tag`, so its variants get a budget each and the bound per inbox is the
-  global ceiling. Every mail leaves through one function that takes a
+  global ceiling. That loosens the earlier release, which folded `+tag` for every domain.
+  Every mail leaves through one function that takes a
   `recipient`, which only a pending entry (confirmation) or a confirmed entry (mailing) yields,
   and carries the unsubscribe link and `List-Unsubscribe` with `List-Unsubscribe-Post`.
   Confirmation tokens are random and stored as a hash, unsubscribe tokens are an HMAC of the
