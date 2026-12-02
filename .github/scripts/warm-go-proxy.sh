@@ -13,7 +13,8 @@
 #   TRIES   how many rounds to wait for each tag, default 30.
 #   DELAY   seconds between two rounds, default 20.
 #
-# A pre-release tag is only warmed: @latest never names one, so it is not waited for.
+# A pre-release tag is only warmed: @latest never names one, so it is not waited for. The same
+# holds for a stable tag that is not the highest of the run.
 set -euo pipefail
 
 module=${MODULE:-github.com/ostendorf-cloud/govue}
@@ -30,6 +31,8 @@ trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 # a request, and a directory without go.mod keeps go from answering for the main module.
 export GOPROXY=https://proxy.golang.org
 export GOFLAGS=
+export GOPRIVATE=
+export GONOPROXY=
 export GOWORK=off
 export GOMODCACHE="$work/modcache"
 cd "$work"
@@ -83,18 +86,47 @@ if [[ -z ${tags//[[:space:]]/} ]]; then
   exit 0
 fi
 
+tag_pattern='^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$'
+
+# newer returns 0 when the stable tag $1 is a higher version than the stable tag $2.
+newer() {
+  local a b i
+  [[ $1 =~ $tag_pattern ]] && a=("${BASH_REMATCH[@]:1:3}")
+  [[ $2 =~ $tag_pattern ]] && b=("${BASH_REMATCH[@]:1:3}")
+  for i in 0 1 2; do
+    if ((10#${a[i]} != 10#${b[i]})); then
+      ((10#${a[i]} > 10#${b[i]}))
+      return
+    fi
+  done
+  return 1
+}
+
+# @latest names the highest stable tag only. With several tags in one run, waiting for it on a
+# lower one would fail once the proxy knows the higher one, so only the highest is waited for.
+highest=
+while IFS= read -r tag; do
+  [[ $tag =~ $tag_pattern && $tag != *-* ]] || continue
+  if [[ -z $highest ]] || newer "$tag" "$highest"; then
+    highest=$tag
+  fi
+done <<<"$tags"
+
 status=0
 while IFS= read -r tag; do
   [[ -n $tag ]] || continue
-  if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+  if [[ ! $tag =~ $tag_pattern ]]; then
     printf '::error title=Go module proxy::The tag %q is not a plain vMAJOR.MINOR.PATCH tag, the proxy was not asked.\n' "$tag"
     status=1
     continue
   fi
-  wait_latest=true
+  wait_latest=false
   if [[ $tag == *-* ]]; then
-    wait_latest=false
     echo "$tag is a pre-release, @latest never names it, so only $module@$tag is warmed."
+  elif [[ $tag == "$highest" ]]; then
+    wait_latest=true
+  else
+    echo "$tag is not the highest stable tag of this run, @latest names $highest, so only $module@$tag is warmed."
   fi
   if warm "$tag" "$wait_latest"; then
     echo "The Go module proxy knows $module@$tag."
