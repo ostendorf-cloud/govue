@@ -202,10 +202,16 @@ func TestMiddleware_CountsAnyOtherMethodAsOther(t *testing.T) {
 			if count := testutil.CollectAndCount(h.requests); count != 1 {
 				t.Errorf("%d series, want 1", count)
 			}
+			if count := testutil.CollectAndCount(h.duration); count != 1 {
+				t.Errorf("%d duration series, want 1", count)
+			}
 
 			body := scrape(t, registry)
 			if !strings.Contains(body, `http_requests_total{method="OTHER",route="unmatched",status="200"} 1`) {
 				t.Errorf("scrape output is missing the OTHER series:\n%s", body)
+			}
+			if !strings.Contains(body, `http_request_duration_seconds_count{method="OTHER",route="unmatched",status="200"} 1`) {
+				t.Errorf("scrape output is missing the OTHER duration series:\n%s", body)
 			}
 		})
 	}
@@ -214,7 +220,8 @@ func TestMiddleware_CountsAnyOtherMethodAsOther(t *testing.T) {
 func TestMiddleware_KeepsTheSeriesCountConstantAcrossMethods(t *testing.T) {
 	t.Parallel()
 
-	h := NewHTTP(prometheus.NewRegistry())
+	registry := prometheus.NewRegistry()
+	h := NewHTTP(registry)
 
 	serveMethod(t, h, http.MethodGet)
 	const distinct = 500
@@ -228,6 +235,16 @@ func TestMiddleware_KeepsTheSeriesCountConstantAcrossMethods(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(h.requests.WithLabelValues(otherMethod, unmatchedRoute, "200")); got != distinct {
 		t.Errorf("requests{method=%s} = %v, want %d", otherMethod, got, distinct)
+	}
+
+	// The duration histogram takes the same bounded label set.
+	if count := testutil.CollectAndCount(h.duration); count != 2 {
+		t.Errorf("%d duration series after %d different methods, want 2", count, distinct)
+	}
+	body := scrape(t, registry)
+	want := `http_request_duration_seconds_count{method="OTHER",route="unmatched",status="200"} ` + strconv.Itoa(distinct)
+	if !strings.Contains(body, want) {
+		t.Errorf("scrape output is missing the OTHER duration series:\n%s", body)
 	}
 }
 
