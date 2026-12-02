@@ -26,13 +26,20 @@
 //
 // An optional value that is empty leaves its line out of the page. A value is
 // trimmed, at most [MaxFieldLength] characters, valid UTF-8, free of control
-// characters and not a placeholder such as "[Postal address]" or "TODO".
+// and Unicode format characters (the zero width joiners excepted) and not a
+// placeholder such as "[Postal address]" or "TODO". [Load] trims a value.
+// [Operator.Validate] refuses one that is not trimmed and never repairs it.
 //
-// An error names the variable and the rule and never quotes a value. A value
-// never reaches a log: [Operator] prints as a fixed text through every fmt
-// verb and as a fixed text in a log record. [Operator.Inject] and
-// [Operator.AttributeValue] are the only ways to the data, and both escape
-// it for HTML.
+// An error names the variable and the rule and never quotes a value.
+// [Operator] guards its values against a log in these cases: it prints as a
+// fixed text through every fmt verb except %p, when passed to fmt or slog
+// directly or held in an exported field of a struct, and as a fixed text in a
+// log record through [Operator.LogValue]. It does not guard a struct that
+// holds it in an unexported field, or one a handler encodes with encoding/json,
+// which both write the values. Hold a pointer to the Operator in your own
+// struct and log the Operator itself, never the struct around it.
+// [Operator.Inject] and [Operator.AttributeValue] are the only ways to the data,
+// and both escape it for HTML.
 package operator
 
 import (
@@ -76,7 +83,8 @@ const redacted = "[operator redacted]"
 var (
 	ErrRequired     = errors.New("is required")
 	ErrTooLong      = fmt.Errorf("must be at most %d characters", MaxFieldLength)
-	ErrControlChar  = errors.New("must not contain a control character")
+	ErrControlChar  = errors.New("must not contain a control or format character")
+	ErrNotTrimmed   = errors.New("must not start or end with white space")
 	ErrInvalidUTF8  = errors.New("must be valid UTF-8")
 	ErrPlaceholder  = errors.New("is still a placeholder")
 	ErrInvalidEmail = errors.New("must be an email address")
@@ -197,7 +205,9 @@ func (o Operator) String() string { return redacted }
 // GoString keeps %#v from printing a value.
 func (o Operator) GoString() string { return redacted }
 
-// Format makes every fmt verb print the fixed text, also %+v.
+// Format makes every fmt verb print the fixed text, also %+v. The verb %p is
+// the exception: fmt handles it before it calls Format, and go vet flags it on
+// a value.
 func (o Operator) Format(f fmt.State, _ rune) {
 	_, _ = fmt.Fprint(f, redacted)
 }
@@ -205,24 +215,53 @@ func (o Operator) Format(f fmt.State, _ rune) {
 // LogValue is a fixed text, so no slog handler writes a value.
 func (o Operator) LogValue() slog.Value { return slog.StringValue(redacted) }
 
+// The zero width non joiner and joiner are format characters that scripts such
+// as Persian and Indic need in a name, so they stay allowed, as in package mail.
+const (
+	zwnj = rune(0x200c)
+	zwj  = rune(0x200d)
+)
+
 // checkField is the rule a value breaks, or nil. The first rule that fails
-// wins.
+// wins. Load trims a value before it gets here, so a value that is not already
+// trimmed comes from an Operator built by hand. It is refused and never
+// repaired.
 func checkField(value string, required bool) error {
 	switch {
-	case value == "":
+	case strings.TrimSpace(value) == "":
 		if required {
 			return ErrRequired
 		}
+		if value != "" {
+			return ErrNotTrimmed
+		}
+	case value != strings.TrimSpace(value):
+		return ErrNotTrimmed
 	case !utf8.ValidString(value):
 		return ErrInvalidUTF8
 	case utf8.RuneCountInString(value) > MaxFieldLength:
 		return ErrTooLong
-	case strings.ContainsFunc(value, unicode.IsControl):
+	case strings.ContainsFunc(value, isHidden):
 		return ErrControlChar
 	case isPlaceholder(value):
 		return ErrPlaceholder
 	}
 	return nil
+}
+
+// isHidden reports a control character, a Unicode format character (Cf, such
+// as the bidi override U+202E or the zero width space U+200B) or a line or
+// paragraph separator (Zl, Zp). They are invisible and let a value show
+// something else than it holds. The zero width non joiner and joiner are the
+// one exception.
+func isHidden(r rune) bool {
+	if unicode.IsControl(r) {
+		return true
+	}
+	if r == zwnj || r == zwj {
+		return false
+	}
+	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 }
 
 // placeholderWords are the values a template or a half finished deployment

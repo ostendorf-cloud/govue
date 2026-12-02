@@ -46,6 +46,9 @@ func validOperator() operator.Operator {
 	}
 }
 
+// char is one character by code point, so the source holds no invisible one.
+func char(r rune) string { return string(r) }
+
 // fieldErrors collects every *FieldError of a joined error.
 func fieldErrors(err error) []*operator.FieldError {
 	var out []*operator.FieldError
@@ -181,6 +184,7 @@ func TestLoad_refusedValues(t *testing.T) {
 		{name: "length counts characters", variable: operator.EnvName, value: strings.Repeat("ü", operator.MaxFieldLength)},
 		{name: "newline inside", variable: operator.EnvStreet, value: "Street 1\nCity", want: operator.ErrControlChar},
 		{name: "NUL inside", variable: operator.EnvStreet, value: "Street\x001", want: operator.ErrControlChar},
+		{name: "bidi override inside", variable: operator.EnvName, value: "Example" + char(0x202e) + "Operator", want: operator.ErrControlChar},
 		{name: "invalid UTF-8", variable: operator.EnvCity, value: "Ci\xffty", want: operator.ErrInvalidUTF8},
 		{name: "bracketed placeholder", variable: operator.EnvStreet, value: "[Street]", want: operator.ErrPlaceholder},
 		{name: "todo", variable: operator.EnvName, value: "ToDo", want: operator.ErrPlaceholder},
@@ -248,6 +252,82 @@ func TestOperator_Validate(t *testing.T) {
 	err := (operator.Operator{}).Validate()
 	if got := len(fieldErrors(err)); got != 5 {
 		t.Errorf("problems of the zero operator = %d, want 5", got)
+	}
+}
+
+// TestOperator_Validate_handBuilt pins that Validate applies the rules of Load
+// to an Operator built by hand, which never went through the trimming of Load.
+func TestOperator_Validate_handBuilt(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		set   func(*operator.Operator)
+		field string
+		want  error
+	}{
+		{name: "blank required", set: func(o *operator.Operator) { o.Name = "" }, field: operator.EnvName, want: operator.ErrRequired},
+		{name: "white space only required", set: func(o *operator.Operator) { o.City = "   " }, field: operator.EnvCity, want: operator.ErrRequired},
+		{name: "white space only optional", set: func(o *operator.Operator) { o.Phone = " \t " }, field: operator.EnvPhone, want: operator.ErrNotTrimmed},
+		{name: "leading space", set: func(o *operator.Operator) { o.Street = " Example Street 1" }, field: operator.EnvStreet, want: operator.ErrNotTrimmed},
+		{name: "trailing newline", set: func(o *operator.Operator) { o.Street = "Example Street 1\n" }, field: operator.EnvStreet, want: operator.ErrNotTrimmed},
+		{name: "padded placeholder", set: func(o *operator.Operator) { o.Name = " TODO " }, field: operator.EnvName, want: operator.ErrNotTrimmed},
+		{name: "placeholder", set: func(o *operator.Operator) { o.Name = "TODO" }, field: operator.EnvName, want: operator.ErrPlaceholder},
+		{name: "bracketed placeholder", set: func(o *operator.Operator) { o.Country = "[Country]" }, field: operator.EnvCountry, want: operator.ErrPlaceholder},
+		{name: "bidi override", set: func(o *operator.Operator) { o.Name = "Example" + char(0x202e) + "Operator" }, field: operator.EnvName, want: operator.ErrControlChar},
+		{name: "zero width space", set: func(o *operator.Operator) { o.Name = "Example" + char(0x200b) + "Operator" }, field: operator.EnvName, want: operator.ErrControlChar},
+		{name: "byte order mark", set: func(o *operator.Operator) { o.City = char(0xfeff) + "City" }, field: operator.EnvCity, want: operator.ErrControlChar},
+		{name: "line separator", set: func(o *operator.Operator) { o.City = "City" + char(0x2028) + "Town" }, field: operator.EnvCity, want: operator.ErrControlChar},
+		{name: "paragraph separator", set: func(o *operator.Operator) { o.City = "City" + char(0x2029) + "Town" }, field: operator.EnvCity, want: operator.ErrControlChar},
+		{name: "zero width non joiner stays allowed", set: func(o *operator.Operator) { o.Name = "می" + char(0x200c) + "خواهم" }},
+		{name: "zero width joiner stays allowed", set: func(o *operator.Operator) { o.Name = "Example" + char(0x200d) + "Operator" }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			o := validOperator()
+			tt.set(&o)
+
+			err := o.Validate()
+			if tt.want == nil {
+				if err != nil {
+					t.Fatalf("Validate: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			problems := fieldErrors(err)
+			if len(problems) != 1 || problems[0].Variable != tt.field {
+				t.Errorf("problems = %v, want one for %s", problems, tt.field)
+			}
+		})
+	}
+}
+
+// TestOperator_heldByPointerPrintsNoValue pins the pattern the doc names: an
+// Operator held by pointer in a struct of the site, exported or not, prints no
+// value through fmt.
+func TestOperator_heldByPointerPrintsNoValue(t *testing.T) {
+	t.Parallel()
+
+	o := validOperator()
+	type exported struct{ Operator *operator.Operator }
+	type unexported struct{ operator *operator.Operator }
+
+	got := map[string]string{
+		"exported field":   fmt.Sprintf("%+v", exported{&o}),
+		"unexported field": fmt.Sprintf("%+v", unexported{&o}),
+	}
+	for name, out := range got {
+		for _, value := range []string{o.Name, o.Street, o.City, o.Email} {
+			if strings.Contains(out, value) {
+				t.Errorf("%s shows a value: %q", name, out)
+			}
+		}
 	}
 }
 
