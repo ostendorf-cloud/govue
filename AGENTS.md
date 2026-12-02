@@ -114,7 +114,9 @@ repeated here.
 - `operator` loads the operator of the imprint and the privacy page from the `OPERATOR_`
   variables: five required, seven optional. `Load` returns every problem at once as
   `*FieldError`s that name the variable and never quote a value. `Operator` prints as a fixed
-  text through `fmt` and `slog`, so no value reaches a log. `Inject` writes the operator as
+  text through `fmt` and `slog` when passed directly, so a stray log call shows no value. A
+  struct that holds it by value in an unexported field, `%p` and `encoding/json` still show it:
+  hold a pointer and log the `Operator` itself. `Inject` writes the operator as
   HTML escaped JSON into the meta tag a placeholder marks, and refuses a build without the
   placeholder. It imports `envconf` only. `example/` wires it with `OPERATOR_PAGES=true`.
 - `frontend` is the frontend image of a site that splits frontend and API: `New` reads the

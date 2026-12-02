@@ -2462,29 +2462,42 @@ try {
   `OPERATOR_VAT_ID`, `OPERATOR_CONTENT_RESPONSIBLE` and `OPERATOR_DATA_PROTECTION`. The set is
   the union of what both sites needed. A site that needs less ignores a field in its page, and a
   site that needs more keeps its own variable next to these.
-- A value is trimmed and must be valid UTF-8, free of control characters, at most 300
-  characters and no placeholder: bracketed text such as `[Postal address]`, or `todo`, `tbd`,
-  `changeme`, `change me`, `fixme` or `xxx` on their own. The email is a shape check, one `@`
-  with text on both sides and a dot in the domain, and no more. A page without a real operator
-  is a legal defect, so the check refuses a template that was never filled in.
+- A value is trimmed and must be valid UTF-8, free of control characters and Unicode format
+  characters (the bidi overrides and the zero width space among them, the zero width joiners
+  excepted, as in `mail`), at most 300 characters and no placeholder: bracketed text such as
+  `[Postal address]`, or `todo`, `tbd`, `changeme`, `change me`, `fixme` or `xxx` on their own.
+  `Load` trims. `Validate` applies the same rules to an `Operator` built by hand and refuses a
+  value that is not trimmed with `ErrNotTrimmed`, since a repair would hide a mistake. The email
+  is a shape check, one `@` with text on both sides and a dot in the domain, and no more. A page
+  without a real operator is a legal defect, so the check refuses a template that was never
+  filled in.
 - A refusal is a startup error. `Load` returns every problem at once, one `*FieldError` per
   variable, each wrapping a sentinel: `ErrRequired`, `ErrTooLong`, `ErrControlChar`,
-  `ErrInvalidUTF8`, `ErrPlaceholder` or `ErrInvalidEmail`. The text is the variable and the rule,
-  such as `OPERATOR_CITY: is required`. It never quotes a value, not even a part of one, because
-  a half typed secret pasted into the wrong variable would reach the log of the failed start.
-- No operator value appears in a log line or an error. `Operator` prints as a fixed text through
-  every `fmt` verb, `%#v` and `%+v` included, and is a fixed text as a `slog` value, so passing
-  it to a logger by mistake logs nothing. This is the rule for the loader. The page is the only
-  place the values go.
+  `ErrNotTrimmed`, `ErrInvalidUTF8`, `ErrPlaceholder` or `ErrInvalidEmail`. The text is the
+  variable and the rule, such as `OPERATOR_CITY: is required`. It never quotes a value, not even
+  a part of one, because a half typed secret pasted into the wrong variable would reach the log
+  of the failed start.
+- No operator value appears in an error, and a stray log call shows none. `Operator` prints as a
+  fixed text through every `fmt` verb except `%p`, `%#v` and `%+v` included, and is a fixed text
+  as a `slog` value, so passing it to a logger by mistake logs nothing. The limit is that this
+  holds for an `Operator` passed directly or held in an exported field. A struct that holds it
+  by value in an unexported field shows the values through `fmt`, `%p` shows them, and
+  `encoding/json` writes them, so a handler that encodes such a struct logs them. The pattern
+  for a site is a pointer to the `Operator` in its own struct and the `Operator` itself as the
+  log attribute. There is no closure type like `database.Secret`: the values are public imprint
+  data, so the guard is against a slip and not against a determined reader. The page is the
+  only place the values are meant to go.
 - The values reach the page as one JSON object in the content of a meta tag. `Operator.Inject`
   takes the build, a placeholder token and the files that carry it, `index.html` by default, and
   returns a build whose files hold the operator in place of the token. `AttributeValue` is the
   escape: `encoding/json`, then `html.EscapeString`, for the value of a double quoted attribute.
   The escape belongs to the writer and not to the validator. A value can pass every rule and
   still hold a quote, a bracket or an ampersand, and the document has to stay well formed
-  whatever it holds. A browser reads the attribute back as the same JSON, which the site's
-  script parses. Tests pin markup, quotes and ampersands, and that a round trip gives the
-  operator back.
+  whatever it holds. The escape fits a quoted attribute only, so the token must sit inside
+  quotes: in an unquoted attribute a space in a value would split it. `Inject` replaces every
+  occurrence and does not check where it sits. A browser reads the attribute back as the same
+  JSON, which the site's script parses. Tests pin markup, quotes and ampersands, and that a
+  round trip gives the operator back.
 - `Inject` refuses an invalid operator, an empty token, a missing file and a file without the
   token. A build that lacks the token would serve an imprint with no operator, which is worse
   than no start. The error names the file and never a value. It reads the named files once and

@@ -20,7 +20,10 @@ const DefaultFile = "index.html"
 // each of files, or in DefaultFile when none is named. The page carries the
 // placeholder as the content of a meta tag in double quotes, for example
 // content="__MYSITE_OPERATOR__", and reads the JSON of [Operator.AttributeValue]
-// back from the tag.
+// back from the tag. The placeholder must sit inside a quoted attribute,
+// because the escaping is for quoted attributes: in an unquoted one a space in
+// a value would split the attribute. Inject replaces every occurrence and does
+// not check where it sits.
 //
 // Inject refuses an invalid operator, an empty placeholder, a file that is
 // missing and a file that does not carry the placeholder, because such a build

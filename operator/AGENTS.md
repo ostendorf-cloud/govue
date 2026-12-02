@@ -23,8 +23,17 @@ into the served page. Rules for changing it. "Operator data of the legal pages" 
   new check never formats the value into its message, not even a part of it.
 - `Operator` prints as a fixed text through `String`, `GoString`, `Format` and `LogValue`. Never
   add a method that returns a field in a printable form besides `AttributeValue`.
+- The fixed text holds when an `Operator` is passed to `fmt` or `slog` directly or sits in an
+  exported field. It does not hold for `%p`, for a struct that holds it in an unexported field
+  or for `encoding/json`, which write the values. The pattern for a site is a pointer in its own
+  struct and the `Operator` itself as the log attribute. Never write "every verb" or "no value
+  reaches a log" without this limit, and add no closure type like `database.Secret`.
+- A value is refused, never repaired, by `Validate`: not trimmed, control characters and Unicode
+  format characters (Cf, Zl, Zp) except the zero width joiners, the same rule as `mail`. `Load`
+  trims first.
 - A value reaches HTML through `AttributeValue` only: JSON, then `html.EscapeString`, for a
-  double quoted attribute. Never concatenate a field into markup.
+  double quoted attribute. Never concatenate a field into markup. The placeholder of `Inject`
+  must sit inside a quoted attribute, and the doc of `Inject` says so. It does not check this.
 - `Inject` refuses an invalid operator and a file without the placeholder. Never make either a
   warning.
 - The type stays comparable, so a site's test can compare two operators with `==`.
