@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.15.0](https://github.com/ostendorf-cloud/govue/compare/v0.14.0...v0.15.0) (2026-12-02)
+
+### Breaking Changes
+
+- **mcpauth:** add an anonymous mode and refuse JSON-RPC arrays in token mode ([#339](https://github.com/ostendorf-cloud/govue/pull/339))
+
+### Features
+
+- **web:** add the GovueMcpAccess component ([#338](https://github.com/ostendorf-cloud/govue/pull/338))
+- **web:** add MCP client configuration blocks ([#335](https://github.com/ostendorf-cloud/govue/pull/335))
+- **mcpauth:** check the failure budget before the token lookup ([#336](https://github.com/ostendorf-cloud/govue/pull/336))
+
 ## [v0.14.0](https://github.com/ostendorf-cloud/govue/compare/v0.13.0...v0.14.0) (2026-12-01)
 
 ### Features
