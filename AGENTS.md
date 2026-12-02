@@ -380,6 +380,12 @@ task example:build   # compile the example application
   by hand.
 - One tag covers both halves: the Go module path resolves it and a frontend pins it in its git
   dependency.
+- The job `warm-go-proxy` of `release.yaml` runs `.github/scripts/warm-go-proxy.sh` after the
+  release job, with no permission and no token. It asks proxy.golang.org for `@<tag>` and
+  `@latest` and waits until `@latest` names the highest stable tag, because a stale `@latest`
+  made a consumer's Renovate pull request miss `go.mod`. It changes neither tag nor release, and
+  a failed run can be re-run on its own. Keep it out of the release job, which holds the app
+  token. `warm-go-proxy.test.sh` tests it with a fake `go`, and `task test:scripts` runs it.
 
 ## Deviations
 
