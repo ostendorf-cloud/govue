@@ -75,8 +75,12 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
 - Both budgets, the body cap, the call timeout and the proxy choice are required with no default.
   An error of `NewAnonymous` names the field and never quotes a value.
 - The proxy choice is `TrustedProxies` or `Direct`, exactly one. The guard builds the resolver
-  itself, so it can check the list: a list that is empty or covers every address (`/0`) and an
-  invalid prefix are refused. Never add an accessor to `clientip.Resolver` for this.
+  itself, so it can check the list: an empty list, an invalid prefix and a list whose union covers
+  a whole address family are refused. A single `/0` does, and so do two `/1` that meet. The check
+  is `coversFamily` in `coverage.go`, a bit trie per family. Never add an accessor to
+  `clientip.Resolver` for this.
+- `PerClient` and `Global` must be two limiters. One shared limiter mixes the client keys with the
+  global key, so `NewAnonymous` refuses the same pointer for both.
 - The budget key is `clientip.Key` of the resolved address. The global budget is one key.
 - The call timeout is a context deadline on the request handed on. It is cooperative, so the
   server's write timeout stays the hard bound. Never wrap the handler in `http.TimeoutHandler`: it

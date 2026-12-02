@@ -129,6 +129,36 @@ func TestNewAnonymous(t *testing.T) {
 			c.Direct = false
 			c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("0.0.0.0/0")}
 		}},
+		{name: "two IPv4 halves that cover every IPv4 address", mutate: func(c *mcpauth.AnonymousConfig) {
+			c.Direct = false
+			c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("128.0.0.0/1")}
+		}},
+		{name: "four IPv4 quarters that cover every IPv4 address", mutate: func(c *mcpauth.AnonymousConfig) {
+			c.Direct = false
+			c.TrustedProxies = []netip.Prefix{
+				netip.MustParsePrefix("192.0.0.0/2"), netip.MustParsePrefix("0.0.0.0/2"),
+				netip.MustParsePrefix("128.0.0.0/2"), netip.MustParsePrefix("64.0.0.0/2"),
+			}
+		}},
+		{name: "two IPv6 halves that cover every IPv6 address", mutate: func(c *mcpauth.AnonymousConfig) {
+			c.Direct = false
+			c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("::/1"), netip.MustParsePrefix("8000::/1")}
+		}},
+		{name: "a half and two quarters that cover every IPv4 address", mutate: func(c *mcpauth.AnonymousConfig) {
+			c.Direct = false
+			c.TrustedProxies = []netip.Prefix{
+				netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("128.0.0.0/2"), netip.MustParsePrefix("192.0.0.0/2"),
+			}
+		}},
+		{name: "one IPv4 half and one IPv6 half", mutate: func(c *mcpauth.AnonymousConfig) {
+			c.Direct = false
+			c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("8000::/1")}
+		}, ok: true},
+		{name: "two IPv4 quarters with a gap", mutate: func(c *mcpauth.AnonymousConfig) {
+			c.Direct = false
+			c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/2"), netip.MustParsePrefix("128.0.0.0/1")}
+		}, ok: true},
+		{name: "the same limiter for both budgets", mutate: func(c *mcpauth.AnonymousConfig) { c.Global = c.PerClient }},
 		{name: "the zero prefix", mutate: func(c *mcpauth.AnonymousConfig) {
 			c.Direct = false
 			c.TrustedProxies = []netip.Prefix{{}}

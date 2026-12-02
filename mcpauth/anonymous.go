@@ -36,7 +36,7 @@ type AnonymousConfig struct {
 	// use up a resource the product shares. A request spends from it after
 	// PerClient, so an address over its own limit never drains it. One busy
 	// client that PerClient lets through can still empty it and starve the
-	// others. Required.
+	// others. Required, and a different limiter than PerClient.
 	Global *ratelimit.Limiter
 	// MaxBodyBytes is the largest request body the guard passes on, with no
 	// default: a longer one gets 413. A body that opens with "[" gets 400. See
@@ -52,9 +52,10 @@ type AnonymousConfig struct {
 	// TrustedProxies lists the proxies whose X-Forwarded-For the guard trusts,
 	// as for clientip.NewResolver. A product behind a reverse proxy sets it,
 	// otherwise the guard sees the proxy and every client shares one key. A
-	// prefix that is too wide lets a client pick its own key, so the guard
-	// refuses one that covers every address. Exactly one of TrustedProxies and
-	// Direct is required.
+	// list that is too wide lets a client pick its own key, so the guard refuses
+	// one whose prefixes together cover every IPv4 or every IPv6 address, a
+	// single /0 or for example 0.0.0.0/1 with 128.0.0.0/1. Exactly one of
+	// TrustedProxies and Direct is required.
 	TrustedProxies []netip.Prefix
 	// Direct says the product faces its clients with no proxy in front, so the
 	// TCP peer is the client. It is an explicit flag because a guard that
@@ -97,6 +98,8 @@ func NewAnonymous(cfg AnonymousConfig) (*Anonymous, error) {
 			"a guard behind a proxy that trusts none gives every client one key")
 	case len(cfg.TrustedProxies) > 0 && cfg.Direct:
 		return nil, errors.New("mcpauth: TrustedProxies and Direct exclude each other")
+	case cfg.PerClient == cfg.Global:
+		return nil, errors.New("mcpauth: PerClient and Global must be two limiters, one shared limiter mixes the client keys with the global key")
 	}
 	for i, p := range cfg.TrustedProxies {
 		switch {
@@ -105,6 +108,13 @@ func NewAnonymous(cfg AnonymousConfig) (*Anonymous, error) {
 		case p.Bits() == 0:
 			return nil, fmt.Errorf("mcpauth: TrustedProxies[%d] covers every address", i)
 		}
+	}
+	// No single prefix is wide enough, but several can add up to a whole family.
+	if coversFamily(cfg.TrustedProxies, true) {
+		return nil, errors.New("mcpauth: TrustedProxies together cover every IPv4 address")
+	}
+	if coversFamily(cfg.TrustedProxies, false) {
+		return nil, errors.New("mcpauth: TrustedProxies together cover every IPv6 address")
 	}
 
 	origins, err := parseOrigins(cfg.Origins)

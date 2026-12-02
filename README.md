@@ -816,8 +816,10 @@ mux.Handle("POST /mcp", guard.Middleware(mcpHandler))
 - Only `POST` passes, any other method answers 405. The Origin rule is the one of the token mode.
 - A request spends one unit from the budget of its client, then one from the global budget, and an
   empty budget answers 429 with `Retry-After`. The per process budgets multiply across replicas.
-- Either `TrustedProxies` or `Direct` is required, never both and never a prefix that covers every
-  address, so a client cannot pick its own budget key and a proxy does not become the one key.
+- Either `TrustedProxies` or `Direct` is required, never both. The listed prefixes must not add up
+  to a whole address family: a `/0` is refused, and so is `0.0.0.0/1` with `128.0.0.0/1` or `::/1`
+  with `8000::/1`. A client could otherwise pick its own budget key. `PerClient` and `Global` must
+  be two limiters.
 - The handler runs with a context that ends after `CallTimeout`. It is cooperative: a handler that
   ignores its context runs on, and the write timeout of the server stays the hard bound.
 - A stream or a subscription needs the MCP protocol and stays in the product.
