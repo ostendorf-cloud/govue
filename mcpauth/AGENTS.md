@@ -86,6 +86,12 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
   server's write timeout stays the hard bound. Never wrap the handler in `http.TimeoutHandler`: it
   buffers the response and breaks a streaming one.
 - A stream and a subscription are refused by the product, not here.
+- The tool policy of an anonymous endpoint binds the product, because the guard never sees a tool.
+  "What an anonymous endpoint may offer" in `docs/concepts/mcp-access.md` is the spec.
+  - Read only tools by default. A tool that writes needs an ADR in the product naming it and its cost.
+  - A tool never reads or changes the data of one owner.
+  - A tool that destroys what it reads, sends mail or spends a shared quota is a write. The last
+    two need a budget of their own.
 
 ## Tests
 
