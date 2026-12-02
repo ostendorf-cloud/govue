@@ -308,6 +308,41 @@ func TestOperator_Validate_handBuilt(t *testing.T) {
 	}
 }
 
+// TestOperator_Validate_oneErrorPerVariable pins that a value that breaks a
+// field rule is not also reported as a bad email shape.
+func TestOperator_Validate_oneErrorPerVariable(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		email string
+		want  error
+	}{
+		{name: "placeholder word", email: "TODO", want: operator.ErrPlaceholder},
+		{name: "bracketed placeholder", email: "[email]", want: operator.ErrPlaceholder},
+		{name: "white space only", email: "   ", want: operator.ErrRequired},
+		{name: "leading space", email: " probe@example.org", want: operator.ErrNotTrimmed},
+		{name: "shape only", email: "probe.example.org", want: operator.ErrInvalidEmail},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			o := validOperator()
+			o.Email = tt.email
+
+			problems := fieldErrors(o.Validate())
+			if len(problems) != 1 {
+				t.Fatalf("problems = %v, want exactly one", problems)
+			}
+			if problems[0].Variable != operator.EnvEmail || !errors.Is(problems[0], tt.want) {
+				t.Errorf("problem = %v, want %s with %v", problems[0], operator.EnvEmail, tt.want)
+			}
+		})
+	}
+}
+
 // TestOperator_heldByPointerPrintsNoValue pins the pattern the doc names: an
 // Operator held by pointer in a struct of the site, exported or not, prints no
 // value through fmt.

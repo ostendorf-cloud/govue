@@ -158,16 +158,23 @@ func Load(getenv func(string) string) (Operator, error) {
 // one, joined, or nil. It never quotes a value.
 func (o Operator) Validate() error {
 	var problems []error
-	check := func(variable, value string, required bool) {
-		if err := checkField(value, required); err != nil {
+	// check reports whether the value passed.
+	check := func(variable, value string, required bool) bool {
+		err := checkField(value, required)
+		if err != nil {
 			problems = append(problems, &FieldError{Variable: variable, Err: err})
 		}
+		return err == nil
 	}
 	check(EnvName, o.Name, true)
 	check(EnvStreet, o.Street, true)
 	check(EnvPostalCode, o.PostalCode, true)
 	check(EnvCity, o.City, true)
-	check(EnvEmail, o.Email, true)
+	// The shape check runs only when the field rules passed, so a value gets
+	// one error.
+	if check(EnvEmail, o.Email, true) && !looksLikeEmail(o.Email) {
+		problems = append(problems, &FieldError{Variable: EnvEmail, Err: ErrInvalidEmail})
+	}
 	check(EnvCountry, o.Country, false)
 	check(EnvPhone, o.Phone, false)
 	check(EnvRepresentative, o.Representative, false)
@@ -175,9 +182,6 @@ func (o Operator) Validate() error {
 	check(EnvVATID, o.VATID, false)
 	check(EnvContentResponsible, o.ContentResponsible, false)
 	check(EnvDataProtection, o.DataProtection, false)
-	if o.Email != "" && !looksLikeEmail(o.Email) {
-		problems = append(problems, &FieldError{Variable: EnvEmail, Err: ErrInvalidEmail})
-	}
 	return errors.Join(problems...)
 }
 
