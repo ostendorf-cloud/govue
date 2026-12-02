@@ -86,14 +86,16 @@ draft. The document is final once this pull request is merged.
 - `ratelimit` evicts an arbitrary bucket when `maxKeys` is full. A flood of distinct keys can
   reset the budget of a heavy address.
 - The budgets are per process. Several replicas multiply them.
-- Proxy setting, a proposal:
+- Proxy setting, decided 2026-12-02:
   - Without trusted proxies, `clientip` sees the proxy, so all clients share one key.
   - `clientip.NewResolver(nil)` trusts nothing, exactly like a nil `ClientIP` field. A nil
     check would force a line of code, not a decision.
   - A trusted prefix that is too wide lets a client forge `X-Forwarded-For` and pick its own
     key. That error is as bad as the first.
-  - Proposal: anonymous mode takes a resolver with a non empty trusted list, or an explicit
-    flag that the app faces its clients directly. It refuses anything else at startup.
+  - Decision: anonymous mode takes a non empty `TrustedProxies` list or `Direct`, which says the
+    app faces its clients directly. Exactly one is required, and anything else is refused at
+    startup. A `/0` prefix, an invalid prefix and a list whose prefixes together cover a whole
+    address family are refused too.
 - A budget counts calls, not work. A tool that takes a batch needs a cap on the batch.
   - Example: a batch of 20 codes at 60 calls a minute allows 1200 codes a minute.
 - Limits of anonymous mode, stated plainly:
@@ -106,7 +108,7 @@ draft. The document is final once this pull request is merged.
 
 - These rules need no MCP parsing. The guard buffers the body once to apply the cap. Decision 10
   lets it look at the first byte of that body and nothing more. The deadline and the proxy
-  setting are still proposals for the follow-up issue.
+  setting were decided on 2026-12-02.
 - Stateless, no stream: only `POST` passes. qarr (README, ADR 0005) and wishlist (ADR 0002)
   already run this way, and wishlist answers `GET` with 405.
 - One body per request, read once.
@@ -116,8 +118,13 @@ draft. The document is final once this pull request is merged.
   - qarr and wishlist both do exactly this. An array runs every message in it, so one counted
     request would become many calls.
   - It holds in token mode too, where the array multiplies the `Config.Calls` budget.
-- A deadline per call, set by the app. Neither app names one, so this is a proposal. A slow call
+- A deadline per call, set by the app, decided 2026-12-02. Neither app named one. A slow call
   holds a resource that the call budget does not count.
+  - `AnonymousConfig.CallTimeout` is required and has no default.
+  - It is applied as a context deadline on the request handed to the next handler. It is
+    cooperative: a handler that ignores its context runs on, and the server write timeout stays
+    the hard bound.
+  - `http.TimeoutHandler` was rejected because it buffers the response and breaks a streaming one.
 
 #### App rules
 
