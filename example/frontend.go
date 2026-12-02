@@ -19,6 +19,7 @@ import (
 	"github.com/ostendorf-cloud/govue/language"
 	"github.com/ostendorf-cloud/govue/logging"
 	"github.com/ostendorf-cloud/govue/middleware"
+	"github.com/ostendorf-cloud/govue/operator"
 )
 
 // frontendCommand is the first argument that runs the example as the
@@ -52,11 +53,33 @@ type frontendConfig struct {
 	// devAPITransport reaches the API. It is not read from the environment.
 	// Nil is the package default, and tests answer in memory.
 	devAPITransport http.RoundTripper
+	// operator is the operator of the imprint and the privacy page, nil
+	// unless OPERATOR_PAGES=true. The placeholder pages of web/example carry
+	// no operator, so the example leaves it off by default.
+	operator *operator.Operator
+}
+
+// operatorPlaceholder is the token a page carries as the content of a meta
+// tag, for example <meta name="operator" content="__GOVUE_EXAMPLE_OPERATOR__">.
+// newFrontend replaces it in the imprint and the privacy page of every
+// language with the operator as escaped JSON.
+const operatorPlaceholder = "__GOVUE_EXAMPLE_OPERATOR__"
+
+// operatorFiles are the prerendered files that carry operatorPlaceholder.
+func operatorFiles() []string {
+	var files []string
+	for _, code := range siteLanguages {
+		for _, page := range []string{"imprint", "privacy"} {
+			files = append(files, code+"/"+page+"/index.html")
+		}
+	}
+	return files
 }
 
 // loadFrontendConfig reads ADDR, ADMIN_ADDR, LOG_LEVEL, TRUSTED_PROXIES,
 // ALLOW_PLAIN_HTTP, SITE_HOST, the UMAMI_ variables, DEVELOPMENT,
-// DEV_API_PROXY and SITE_DIR, which is required here.
+// DEV_API_PROXY, OPERATOR_PAGES with the OPERATOR_ variables it requires and
+// SITE_DIR, which is required here.
 func loadFrontendConfig(getenv func(string) string) (frontendConfig, error) {
 	l := envconf.New(getenv)
 	var problems []error
@@ -85,6 +108,16 @@ func loadFrontendConfig(getenv func(string) string) (frontendConfig, error) {
 	if err != nil {
 		problems = append(problems, err)
 	}
+	// With OPERATOR_PAGES=true the OPERATOR_ variables are required and
+	// operator.Load reports every missing one by name, never by value.
+	if l.Bool("OPERATOR_PAGES", false) {
+		op, err := operator.Load(getenv)
+		if err != nil {
+			problems = append(problems, err)
+		} else {
+			cfg.operator = &op
+		}
+	}
 	if cfg.adminAddr == "" {
 		problems = append(problems, errors.New("ADMIN_ADDR: must not be empty, the probes and the metrics live there"))
 	}
@@ -104,6 +137,15 @@ func newFrontend(cfg frontendConfig, logger *slog.Logger) (*frontend.Server, err
 		return nil, siteDirFailure(err)
 	}
 	defer func() { _ = root.Close() }()
+
+	build := root.FS()
+	if cfg.operator != nil {
+		// Reads the named files now, so the root may close after New.
+		build, err = cfg.operator.Inject(build, operatorPlaceholder, operatorFiles()...)
+		if err != nil {
+			return nil, fmt.Errorf("example: frontend: %w", err)
+		}
+	}
 
 	security := middleware.DefaultSecurity()
 	if cfg.allowPlainHTTP {
@@ -125,7 +167,7 @@ func newFrontend(cfg frontendConfig, logger *slog.Logger) (*frontend.Server, err
 		return nil, fmt.Errorf("example: frontend: %w", err)
 	}
 	s, err := frontend.New(frontend.Config{
-		Build:      root.FS(),
+		Build:      build,
 		Language:   language.Config{Languages: siteLanguages},
 		ThemeColor: themeColor,
 		Security:   &security,
