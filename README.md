@@ -767,6 +767,7 @@ guard, err := mcpauth.New(mcpauth.Config{
     Prefix:         "acme_",                                // every secret starts with it
     FailedAttempts: ratelimit.New(10, time.Minute, 10_000), // per client address
     Calls:          ratelimit.New(60, time.Minute, 10_000), // per token, optional
+    MaxBodyBytes:   64 << 10,                               // body cap, no default
     Origins:        []string{"https://app.example.com"},    // browser origins, none by default
 })
 mux.Handle("POST /mcp", guard.Middleware(mcpHandler))
@@ -794,6 +795,34 @@ secret, token, err := guard.Mint(ctx, mcpauth.Token{Owner: userID, Name: "laptop
   runs synchronously before the refusal is written, so it must be fast and must do the same work
   for every reason, for example hand the entry to a bounded queue. An error or a panic of the
   hook changes nothing in the answer.
+- The guard reads the body once, under `Config.MaxBodyBytes`, and the handler gets the same bytes.
+  A longer body answers 413, a JSON-RPC array answers 400. The guard looks at the first byte and
+  never parses the JSON.
+
+A product with no accounts uses `mcpauth.NewAnonymous` instead. It takes no token:
+
+```go
+guard, err := mcpauth.NewAnonymous(mcpauth.AnonymousConfig{
+    PerClient:    ratelimit.New(30, time.Minute, 10_000), // per client, no default
+    Global:       ratelimit.New(300, time.Minute, 1),     // over every client, no default
+    MaxBodyBytes: 64 << 10,                               // body cap, no default
+    CallTimeout:  30 * time.Second,                       // deadline per call, no default
+    TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, // or Direct: true
+    Origins:      []string{"https://app.example.com"},    // browser origins, none by default
+})
+mux.Handle("POST /mcp", guard.Middleware(mcpHandler))
+```
+
+- Only `POST` passes, any other method answers 405. The Origin rule is the one of the token mode.
+- A request spends one unit from the budget of its client, then one from the global budget, and an
+  empty budget answers 429 with `Retry-After`. The per process budgets multiply across replicas.
+- Either `TrustedProxies` or `Direct` is required, never both. The listed prefixes must not add up
+  to a whole address family: a `/0` is refused, and so is `0.0.0.0/1` with `128.0.0.0/1` or `::/1`
+  with `8000::/1`. A client could otherwise pick its own budget key. `PerClient` and `Global` must
+  be two limiters.
+- The handler runs with a context that ends after `CallTimeout`. It is cooperative: a handler that
+  ignores its context runs on, and the write timeout of the server stays the hard bound.
+- A stream or a subscription needs the MCP protocol and stays in the product.
 
 The package doc and `docs/concepts/govue.md#mcp-endpoint-guard` have the full contract.
 

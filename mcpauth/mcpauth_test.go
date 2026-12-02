@@ -86,6 +86,9 @@ func (s *fakeStore) Revoke(_ context.Context, id string, at time.Time) error {
 
 var testNow = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 
+// testMaxBody is the body cap of the test guards, small enough to cross.
+const testMaxBody = 64
+
 // world is a guard over a fake store with a fixed clock and a log buffer.
 type world struct {
 	t     *testing.T
@@ -106,6 +109,7 @@ func newWorld(t *testing.T, opts ...option) *world {
 		Logger:         slog.New(slog.NewTextHandler(w.log, nil)),
 		Prefix:         "tst_",
 		FailedAttempts: ratelimit.New(3, time.Minute, 100),
+		MaxBodyBytes:   testMaxBody,
 		Now:            func() time.Time { return testNow },
 	}
 	for _, o := range opts {
@@ -170,7 +174,9 @@ func TestNew(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	limiter := ratelimit.New(1, time.Minute, 10)
 	valid := func() mcpauth.Config {
-		return mcpauth.Config{Store: newFakeStore(), Logger: logger, Prefix: "tst_", FailedAttempts: limiter}
+		return mcpauth.Config{
+			Store: newFakeStore(), Logger: logger, Prefix: "tst_", FailedAttempts: limiter, MaxBodyBytes: testMaxBody,
+		}
 	}
 
 	for _, tc := range []struct {
@@ -185,6 +191,8 @@ func TestNew(t *testing.T) {
 		{name: "no store", mutate: func(c *mcpauth.Config) { c.Store = nil }},
 		{name: "no logger", mutate: func(c *mcpauth.Config) { c.Logger = nil }},
 		{name: "no failed attempt limit", mutate: func(c *mcpauth.Config) { c.FailedAttempts = nil }},
+		{name: "no body cap", mutate: func(c *mcpauth.Config) { c.MaxBodyBytes = 0 }},
+		{name: "negative body cap", mutate: func(c *mcpauth.Config) { c.MaxBodyBytes = -1 }},
 		{name: "no prefix", mutate: func(c *mcpauth.Config) { c.Prefix = "" }},
 		{name: "prefix with a space", mutate: func(c *mcpauth.Config) { c.Prefix = "a b_" }},
 		{name: "prefix too long", mutate: func(c *mcpauth.Config) { c.Prefix = strings.Repeat("a", 17) }},
@@ -362,8 +370,8 @@ func TestMiddleware_OneAnswerForEveryFailure(t *testing.T) {
 func (w *world) mintAt(lifetime time.Duration) (string, mcpauth.Token, error) {
 	early, err := mcpauth.New(mcpauth.Config{
 		Store: w.store, Logger: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), Prefix: "tst_",
-		FailedAttempts: ratelimit.New(1, time.Minute, 1),
-		Now:            func() time.Time { return testNow.Add(-48 * time.Hour) },
+		FailedAttempts: ratelimit.New(1, time.Minute, 1), MaxBodyBytes: testMaxBody,
+		Now: func() time.Time { return testNow.Add(-48 * time.Hour) },
 	})
 	if err != nil {
 		return "", mcpauth.Token{}, err

@@ -26,7 +26,8 @@ func FromContext(ctx context.Context) (Token, bool) {
 
 // Middleware returns next behind the guard. Every refusal is answered here in
 // the error shape of the api package, and next runs only for a request with a
-// listed or absent Origin and a usable token, which FromContext returns.
+// listed or absent Origin, a usable token, which FromContext returns, and a
+// body within Config.MaxBodyBytes that is not a JSON-RPC array.
 //
 // It belongs on the handler registered on the mux, like middleware.RateLimit,
 // so the access log carries the route pattern.
@@ -34,7 +35,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The Origin check comes first and spends nothing: a page in a
 		// browser is refused before it can try a token.
-		if !g.originAllowed(r.Header) {
+		if !originAllowed(g.origins, r.Header) {
 			api.WriteError(w, r, api.PermissionDenied("forbidden origin"))
 			return
 		}
@@ -71,7 +72,17 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			}
 		}
 
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenKey{}, token)))
+		// The body is read last, for an authenticated request that has its
+		// call budget: a client with no valid token never makes the guard
+		// buffer anything. A refused batch or a body over the cap still costs
+		// the call it counted.
+		buffered, refusal := bufferBody(w, r, g.maxBody)
+		if refusal != nil {
+			api.WriteError(w, r, refusal)
+			return
+		}
+
+		next.ServeHTTP(w, buffered.WithContext(context.WithValue(r.Context(), tokenKey{}, token)))
 	})
 }
 
@@ -116,18 +127,18 @@ func (g *Guard) authenticate(r *http.Request) (Token, bool) {
 	return Token{}, false
 }
 
-// originAllowed applies the Origin rule. A request with no Origin header is
+// originAllowed applies the Origin rule, for both modes. A request with no Origin header is
 // allowed: an MCP client is not a browser and sends none. A request that
 // carries one is allowed only when every value is on the list, so a page in
 // a browser cannot reach the endpoint unless the operator named it. The value
 // "null" and anything that is not an origin are never on the list.
-func (g *Guard) originAllowed(h http.Header) bool {
+func originAllowed(origins map[string]struct{}, h http.Header) bool {
 	for _, value := range h.Values("Origin") {
 		got, err := origin.Normalize(value)
 		if err != nil {
 			return false
 		}
-		if _, ok := g.origins[got]; !ok {
+		if _, ok := origins[got]; !ok {
 			return false
 		}
 	}

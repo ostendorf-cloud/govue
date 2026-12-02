@@ -5,13 +5,18 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
 
 ## Scope
 
-- It holds tokens, the Origin check, the limits and the audit hook, and nothing else.
-- No MCP protocol, no tool, no rule body, no scope list. A product keeps those.
+- It holds tokens, the Origin check, the limits and the audit hook, and the anonymous mode for a
+  product with no accounts, and nothing else.
+- No MCP protocol, no tool, no rule body, no scope list. A product keeps those. The one look
+  into a request is the body cap and the first byte: the guard buffers the body once under the
+  product's cap and refuses a JSON-RPC array with 400, and never parses the JSON. A stream, a
+  subscription and a batch inside one tool call stay in the product.
 - No session, no cookie, no CSRF. A bearer token is never a cookie.
 - A new exported name needs a reason in the pull request. The surface is `Config`, `Guard`,
   `New`, `Token`, `Scope`, `Store`, `Recorder`, `AuditEntry`, `Audit`, `FromContext`,
   `Refusal`, `RefusalReason` with `ReasonUnknown`, `ReasonRevoked`, `ReasonExpired` and
-  `ReasonBlocked`, `ErrNotFound` and `ErrInvalid`.
+  `ReasonBlocked`, `ErrNotFound` and `ErrInvalid`, and for the anonymous mode `AnonymousConfig`,
+  `Anonymous` and `NewAnonymous`.
 
 ## Constraints
 
@@ -32,6 +37,10 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
   describe it as a limit on guesses. A valid token never spends from it. Take still answers 429
   when a concurrent request took the last unit between the peek and the spend.
 - The Origin check runs before the budget is peeked at and spends nothing.
+- The body is read once, under a cap the product sets with no default, and the handler gets the
+  same bytes back. In token mode it is read after the token and the call budget, so a request
+  with no valid token never makes the guard buffer anything. The array check looks at the first
+  byte after white space and nothing more. Never add a JSON parse here.
 - An error of `New` names the field and never quotes a value.
 - `Config.OnRefusal` is called once for a token that was looked up and refused: unknown, revoked
   or expired, revoked first. It runs after the lookup, before the failure budget and before the
@@ -54,6 +63,29 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
   either value, and never pass the original request.
 - `Audit` returns the recorder's own error. The product rolls its change back on it. It refuses a
   nil recorder and, with `ErrInvalid`, a token with no ID or owner, and records nothing.
+
+## Anonymous mode
+
+- It has no token, no store, no audit and no identity. Never add one: a product with accounts
+  uses `Guard`.
+- The order is fixed and each step spends nothing the step before it refused: Origin, method
+  (POST only, 405 with `Allow`), the budget of the client, the global budget, the body.
+- The client budget comes before the global one. An address over its own limit must never drain
+  the global budget. A test pins the order.
+- Both budgets, the body cap, the call timeout and the proxy choice are required with no default.
+  An error of `NewAnonymous` names the field and never quotes a value.
+- The proxy choice is `TrustedProxies` or `Direct`, exactly one. The guard builds the resolver
+  itself, so it can check the list: an empty list, an invalid prefix and a list whose union covers
+  a whole address family are refused. A single `/0` does, and so do two `/1` that meet. The check
+  is `coversFamily` in `coverage.go`, a bit trie per family. Never add an accessor to
+  `clientip.Resolver` for this.
+- `PerClient` and `Global` must be two limiters. One shared limiter mixes the client keys with the
+  global key, so `NewAnonymous` refuses the same pointer for both.
+- The budget key is `clientip.Key` of the resolved address. The global budget is one key.
+- The call timeout is a context deadline on the request handed on. It is cooperative, so the
+  server's write timeout stays the hard bound. Never wrap the handler in `http.TimeoutHandler`: it
+  buffers the response and breaks a streaming one.
+- A stream and a subscription are refused by the product, not here.
 
 ## Tests
 

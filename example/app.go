@@ -26,6 +26,7 @@ import (
 	"github.com/ostendorf-cloud/govue/favicon"
 	"github.com/ostendorf-cloud/govue/health"
 	"github.com/ostendorf-cloud/govue/language"
+	"github.com/ostendorf-cloud/govue/mcpauth"
 	"github.com/ostendorf-cloud/govue/metrics"
 	"github.com/ostendorf-cloud/govue/middleware"
 	"github.com/ostendorf-cloud/govue/oidc"
@@ -100,6 +101,9 @@ type app struct {
 	// contactCORS is the CORS handler of the contact routes, without
 	// credentials.
 	contactCORS *middleware.CORS
+
+	// mcp is the guard of the anonymous MCP endpoint. See buildMCP.
+	mcp *mcpauth.Anonymous
 
 	health *health.Registry
 
@@ -371,6 +375,7 @@ func newApp(cfg config, logger *slog.Logger) (*app, error) {
 	fail(a.buildAppOrigins())
 	fail(a.buildAccounts())
 	fail(a.buildContact())
+	fail(a.buildMCP())
 	fail(a.buildPageConfirmCORS())
 
 	cors, err := middleware.NewCORS(middleware.CORSConfig{
@@ -459,6 +464,7 @@ func (a *app) handler() http.Handler {
 	a.mountAccountPage(mux, route, checked)
 	a.mountPasskeys(mux, route)
 	a.mountContact(mux)
+	a.mountMCP(mux)
 	a.mountDevices(mux, route, checked)
 
 	mux.Handle("GET /app", route(api.Handle(a.home)))
