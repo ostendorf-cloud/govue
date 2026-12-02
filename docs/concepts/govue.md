@@ -2448,6 +2448,62 @@ try {
   placeholder. A test prerenders it and runs the check on the output. The Go example leaves
   `Terms` off, and its tests follow each redirect to a page that answers 200.
 
+#### Operator data of the legal pages
+
+- The imprint and the privacy page name an operator: a person or a company, an address and a
+  contact. No site writes that into its repository, since one image has to serve any operator.
+  calbridge and cve-notifier each wrote a loader for it, and the two were the same file. The
+  `operator` package is that file once, so the required set, the error text and the escaping
+  are the same in every site.
+- `operator.Load(getenv)` reads twelve variables through `envconf`. Five are required:
+  `OPERATOR_NAME`, `OPERATOR_STREET`, `OPERATOR_POSTAL_CODE`, `OPERATOR_CITY` and
+  `OPERATOR_EMAIL`. Seven are optional and leave their line out of the page when empty:
+  `OPERATOR_COUNTRY`, `OPERATOR_PHONE`, `OPERATOR_REPRESENTATIVE`, `OPERATOR_REGISTER`,
+  `OPERATOR_VAT_ID`, `OPERATOR_CONTENT_RESPONSIBLE` and `OPERATOR_DATA_PROTECTION`. The set is
+  the union of what both sites needed. A site that needs less ignores a field in its page, and a
+  site that needs more keeps its own variable next to these.
+- A value is trimmed and must be valid UTF-8, free of control characters, at most 300
+  characters and no placeholder: bracketed text such as `[Postal address]`, or `todo`, `tbd`,
+  `changeme`, `change me`, `fixme` or `xxx` on their own. The email is a shape check, one `@`
+  with text on both sides and a dot in the domain, and no more. A page without a real operator
+  is a legal defect, so the check refuses a template that was never filled in.
+- A refusal is a startup error. `Load` returns every problem at once, one `*FieldError` per
+  variable, each wrapping a sentinel: `ErrRequired`, `ErrTooLong`, `ErrControlChar`,
+  `ErrInvalidUTF8`, `ErrPlaceholder` or `ErrInvalidEmail`. The text is the variable and the rule,
+  such as `OPERATOR_CITY: is required`. It never quotes a value, not even a part of one, because
+  a half typed secret pasted into the wrong variable would reach the log of the failed start.
+- No operator value appears in a log line or an error. `Operator` prints as a fixed text through
+  every `fmt` verb, `%#v` and `%+v` included, and is a fixed text as a `slog` value, so passing
+  it to a logger by mistake logs nothing. This is the rule for the loader. The page is the only
+  place the values go.
+- The values reach the page as one JSON object in the content of a meta tag. `Operator.Inject`
+  takes the build, a placeholder token and the files that carry it, `index.html` by default, and
+  returns a build whose files hold the operator in place of the token. `AttributeValue` is the
+  escape: `encoding/json`, then `html.EscapeString`, for the value of a double quoted attribute.
+  The escape belongs to the writer and not to the validator. A value can pass every rule and
+  still hold a quote, a bracket or an ampersand, and the document has to stay well formed
+  whatever it holds. A browser reads the attribute back as the same JSON, which the site's
+  script parses. Tests pin markup, quotes and ampersands, and that a round trip gives the
+  operator back.
+- `Inject` refuses an invalid operator, an empty token, a missing file and a file without the
+  token. A build that lacks the token would serve an imprint with no operator, which is worse
+  than no start. The error names the file and never a value. It reads the named files once and
+  keeps them in memory, so a changed operator reaches the pages with the next start, and a site
+  that serves `index.html` for every route sets `NoStore` so no cache keeps the old one.
+- govue ships no imprint or privacy text and no script that reads the tag. The site writes
+  both, and the JSON names are the contract: `name`, `street`, `postalCode`, `city`, `email`,
+  `country`, `phone`, `representative`, `register`, `vatId`, `contentResponsible` and
+  `dataProtection`, the optional ones left out when empty.
+- `example/` wires it in the frontend image: `OPERATOR_PAGES=true` makes the five variables
+  required and injects the operator into the imprint and the privacy page of every language,
+  which then must carry `__GOVUE_EXAMPLE_OPERATOR__` as the content of a meta tag. It is off by
+  default, because the placeholder pages of `web/example/` hold no operator.
+- Alternatives dropped. A field in `frontend.Config` would tie the frontend to one meta tag and
+  one set of names, and a site with another page shape could not use it. Rendering the values
+  into the prerendered pages at build time would put an address into an image and a build log,
+  and the same image could not serve another operator. A template engine would add a second
+  escape context to reason about, where a single JSON attribute has one.
+
 ### Build time pre-rendering
 
 - A landing page needs real markup for crawlers and a fast first paint. Per-request SSR would
