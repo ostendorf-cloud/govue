@@ -111,9 +111,10 @@ tasks:
       - go test -race -count=1 ./...
 
   test:scripts:
-    desc: Shell tests of the token boundary in checks.yaml and the TypeScript hold in renovate.json
+    desc: Shell tests of the token boundary in checks.yaml, the TypeScript hold in renovate.json and the Go proxy step of release.yaml
     cmds:
       - bash .github/scripts/checks-workflow.test.sh
+      - bash .github/scripts/warm-go-proxy.test.sh
       - bash .github/scripts/renovate-config.test.sh
 
   # The web/ half. Every target below runs inside web/ and depends on web:deps,

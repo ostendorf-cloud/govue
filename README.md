@@ -1172,6 +1172,22 @@ cuts the release. Never tag by hand and never edit the changelog.
 One tag covers both halves: the Go module path resolves it, and a frontend pins it in its git
 dependency.
 
+After the tag exists, the release workflow warms the Go module proxy. It runs
+`go list -m github.com/ostendorf-cloud/govue@<tag>` and then `@latest` against proxy.golang.org,
+and waits until `@latest` names the tag. It tries 30 times, 20 seconds apart. A pre-release tag is
+only requested, because `@latest` never names one. The step runs after the tag and the release
+and changes neither. It is `.github/scripts/warm-go-proxy.sh`.
+
+The reason is an order of events seen at v0.13.0. The proxy still answered `@latest` with v0.12.0
+while the tag existed, and the Renovate pull requests of two consumers then changed `web/` but not
+`go.mod` and `go.sum`, so the two halves drifted. The proxy answered correctly after one request
+had named the new version. Whether Renovate's Go manager reads `@latest` is not verified. The
+step closes the window either way.
+
+If the step fails, the release run is red and its annotation quotes what the proxy answered. The
+tag and the release stay as they are. Run `go list -m github.com/ostendorf-cloud/govue@<tag>` by
+hand, or re-run the failed job, before a consumer is bumped.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to propose a change. See
