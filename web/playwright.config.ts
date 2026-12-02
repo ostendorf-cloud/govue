@@ -68,6 +68,9 @@ export default defineConfig({
         OIDC_CLIENT_SECRET: 'e2e-not-a-secret',
         OIDC_REDIRECT_URL: 'http://localhost:4173/callback',
         RATE_LIMIT_BURST: '1000',
+        // The example needs an explicit proxy choice. The run has no proxy in
+        // front of it, so the MCP guard reads the peer address directly.
+        MCP_DIRECT: 'true',
       },
     },
   ],
