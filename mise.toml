@@ -12,7 +12,7 @@ pnpm = "12"
 golangci-lint = "2.15.0"
 actionlint = "1"
 # Lints the shell scripts under .github/scripts. actionlint also uses it for run: blocks.
-shellcheck = "0.11.0"
+shellcheck = "0.12.0"
 # The shell tests under .github/scripts use yq: one reads checks.yaml, and
 # .github/scripts/renovate-config.test.sh reads renovate.json.
 yq = "4.54.3"
