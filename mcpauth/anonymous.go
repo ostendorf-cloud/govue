@@ -110,10 +110,10 @@ func NewAnonymous(cfg AnonymousConfig) (*Anonymous, error) {
 		}
 	}
 	// No single prefix is wide enough, but several can add up to a whole family.
-	if coversFamily(cfg.TrustedProxies, true) {
+	if clientip.CoversFamily(cfg.TrustedProxies, true) {
 		return nil, errors.New("mcpauth: TrustedProxies together cover every IPv4 address")
 	}
-	if coversFamily(cfg.TrustedProxies, false) {
+	if clientip.CoversFamily(cfg.TrustedProxies, false) {
 		return nil, errors.New("mcpauth: TrustedProxies together cover every IPv6 address")
 	}
 
