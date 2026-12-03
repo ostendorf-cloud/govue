@@ -3416,9 +3416,8 @@ try {
   `foldedProviders` and a test case.
 - `MailboxKey` expects an address that `Build` or the caller already validated. Input with no
   local part or no domain comes back in lower case and unfolded, as does a local part that would
-  fold to nothing. `optin` keeps its own mailbox fold (lower case, `+tag` removed for every
-  domain, no dots) and does not call `MailboxKey` yet, see "Limits" under "Waitlist with double
-  opt-in".
+  fold to nothing. `optin` counts its send budget per `MailboxKey`, see "Limits" under "Waitlist
+  with double opt-in".
 - Stays in the consumer: the recipient, the sender address, the subject and body text, the rate
   limits, and the privacy text. The package doc lists what a privacy text can quote.
 - Out of scope: attachments, HTML bodies, DKIM signing, a queue and retries.
@@ -3638,8 +3637,8 @@ try {
   a mail bomb for good. A third party can restart the confirmation mails to that address after
   each unsubscribe. The bound is the per mailbox counter, which an unsubscribe does not reset:
   at most 3 mails per counting period of 48 hours, and never closer than 10 minutes, plus the
-  global ceiling. That bound holds per mailbox only as far as the mailbox folding reaches: dot
-  variants and other aliases get a budget each, see the honest limit under "Limits". The
+  global ceiling. That bound holds per mailbox only as far as `mail.MailboxKey` folds: variants
+  at a provider off its list get a budget each, see the honest limit under "Limits". The
   counter is a keyed hash with a count and two times, deleted once its period has ended and its
   last mail is 10 minutes old.
 - Open owner confirmation: the decision said no hash is kept, and the counter is a keyed hash
@@ -3703,15 +3702,29 @@ try {
   until that mail is 10 minutes old, so three mails late in one period cannot be followed by
   three more right after the reset. The entry stays per full address, the counter is per
   mailbox.
-- The mailbox is the address in lower case with a `+tag` at the end of the local part removed,
-  so `ada+1@x` and `Ada+news@x` share one budget. Decision taken without the owner, as the
-  review asked: fold the plus tag, nothing else.
-- Honest limit: dots, which Gmail ignores, and every other provider specific alias are not
-  folded. `a.da@gmail.com` and `ada@gmail.com` reach one inbox with a budget each, and there are
-  many such variants. The real bound per inbox is therefore the global ceiling, 50 confirmation
-  mails per hour per process by default, not 3 per counting period. Folding dots for every domain
-  would merge distinct mailboxes at providers where dots matter. `mail.MailboxKey` folds the
-  Gmail variants for the one listed provider, see "Mail", and `optin` does not use it yet.
+- The mailbox is `mail.MailboxKey` of the address, the one function that folds the spellings of
+  a mailbox, see "Mail". The counter is keyed by the HMAC of that key. For `gmail.com`, the one
+  listed provider, `a.da+1@gmail.com`, `Ada@gmail.com` and `ada@gmail.com` share one budget. The
+  mailbox key is never an address and no mail goes to it.
+- Honest limit: a provider off the list of `mail.MailboxKey` is not folded, not even by `+tag`.
+  `ada+1@x` and `ada+2@x` at such a domain get a budget each, and so do `a.da@x` and `ada@x` at
+  a provider that ignores dots. The real bound per inbox is then the global ceiling, 50
+  confirmation mails per hour per process by default, not 3 per counting period. Most large
+  providers accept `+tag`, so for most real inboxes the per mailbox bound becomes the global
+  ceiling until those providers join the list. Folding every
+  domain would merge distinct mailboxes at providers where dots or a plus sign matter. A
+  provider joins the list in `mail.MailboxKey` with a source for each rule, and `optin` follows
+  it without a change.
+- Upgrade from the earlier key, which was lower case with a `+tag` removed for every domain and
+  no dots folded. A counter written under it is read again only when both keys give the same
+  text: a Gmail address without a dot, and an address at any other domain without a `+tag`. The
+  counter of a dotted Gmail address, such as `a.da@gmail.com`, sits under a hash that is never
+  looked up again. A tag counter at an unlisted domain sits under the hash of the plain address,
+  so `ada@x` reads it again and inherits the sends of `ada+1@x` and its other tagged spellings.
+  That is stricter, not looser. The purge deletes either counter by state and time, never by
+  key, once its period has ended and its last mail is 10 minutes old. Until then a dotted Gmail
+  address, or a tagged address at an unlisted domain, starts a new counter and so gets one
+  fresh budget in that period.
 - Global: a ceiling of 50 confirmation mails per hour, per process, never refunded, as in
   `contact`.
 - Confirm has a per client limit as well, 10 per minute. With 256 bits a token cannot be

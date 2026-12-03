@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -465,17 +466,17 @@ func TestRequest_answersTheSameForEveryState(t *testing.T) {
 	}
 }
 
-// TestRequest_foldsPlusTagsIntoOneMailbox pins that the per address limit
-// counts the mailbox: "+tag" variants and case share one budget, while each
-// full address keeps its own entry.
-func TestRequest_foldsPlusTagsIntoOneMailbox(t *testing.T) {
+// TestRequest_foldsGmailSpellingsIntoOneMailbox pins that the per address
+// limit counts the mailbox: dots, "+tag" and case variants of one Gmail
+// address share one budget, while each full address keeps its own entry.
+func TestRequest_foldsGmailSpellingsIntoOneMailbox(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *Config) { c.MaxSendsPerAddress = 2 })
 	variants := []string{
-		"ada.quillfeather+1@example.org",
-		"ADA.Quillfeather+news@Example.org",
-		"ada.quillfeather+2@example.org",
-		"ada.quillfeather@example.org",
+		"ada.quillfeather+1@gmail.com",
+		"ADA.Quillfeather+news@Gmail.com",
+		"adaquillfeather+2@gmail.com",
+		"a.daquillfeather@gmail.com",
 	}
 	e.request(t, variants[0])
 	e.request(t, variants[1]) // within the resend interval of the mailbox
@@ -500,24 +501,171 @@ func TestRequest_foldsPlusTagsIntoOneMailbox(t *testing.T) {
 	}
 }
 
-func TestMailbox_foldsCaseAndPlusTagOnly(t *testing.T) {
+// TestRequest_countsTheBudgetPerMailboxKey sends every spelling of a case the
+// same number of requests, spaced past the resend interval, with a limit of 2
+// mails per mailbox. The mails that go out show how many budgets the spellings
+// share.
+func TestRequest_countsTheBudgetPerMailboxKey(t *testing.T) {
 	t.Parallel()
+	const (
+		limit    = 2
+		requests = 3
+	)
 	cases := []struct {
-		name, input, want string
+		name      string
+		addresses []string
+		wantMails int
 	}{
-		{"plain", "ada@example.org", "ada@example.org"},
-		{"case", "Ada@Example.ORG", "ada@example.org"},
-		{"plus tag", "ada+news@example.org", "ada@example.org"},
-		{"two plus signs", "ada+a+b@example.org", "ada@example.org"},
-		{"leading plus kept", "+ada@example.org", "+ada@example.org"},
-		{"dots kept", "a.d.a@gmail.com", "a.d.a@gmail.com"},
-		{"plus in the domain kept", "ada@ex+ample.org", "ada@ex+ample.org"},
+		{
+			name:      "gmail dots, plus tag and case share one budget",
+			addresses: []string{"ada.quill@gmail.com", "adaquill@gmail.com", "a.d.a.quill+news@gmail.com", "ADA.Quill@Gmail.COM"},
+			wantMails: limit,
+		},
+		{
+			name:      "gmail dots alone share one budget",
+			addresses: []string{"ada.quill@gmail.com", "a.da.quill@gmail.com"},
+			wantMails: limit,
+		},
+		{
+			name:      "gmail plus tags alone share one budget",
+			addresses: []string{"adaquill+1@gmail.com", "adaquill+2@gmail.com", "adaquill@gmail.com"},
+			wantMails: limit,
+		},
+		{
+			name:      "case alone shares one budget at an unlisted domain",
+			addresses: []string{"Ada.Quill@Example.org", "ada.quill@example.org"},
+			wantMails: limit,
+		},
+		{
+			name:      "unlisted domain keeps a budget per dot spelling",
+			addresses: []string{"ada.quill@example.org", "adaquill@example.org", "a.da.quill@example.org"},
+			wantMails: 3 * limit,
+		},
+		{
+			name:      "unlisted domain keeps a budget per plus tag",
+			addresses: []string{"adaquill@example.org", "adaquill+1@example.org", "adaquill+2@example.org"},
+			wantMails: 3 * limit,
+		},
+		{
+			name:      "googlemail.com is not folded into gmail.com",
+			addresses: []string{"adaquill@gmail.com", "adaquill@googlemail.com"},
+			wantMails: 2 * limit,
+		},
+		{
+			name:      "the same local part at two domains keeps a budget each",
+			addresses: []string{"adaquill@gmail.com", "adaquill@example.org"},
+			wantMails: 2 * limit,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := mailbox(tc.input); got != tc.want {
-				t.Fatalf("got %q, want %q", got, tc.want)
+			e := newEnv(t, func(c *Config) { c.MaxSendsPerAddress = limit })
+			for range requests {
+				for _, address := range tc.addresses {
+					e.clock.advance(DefaultResendInterval)
+					if w := e.request(t, address); w.Code != http.StatusOK {
+						t.Fatalf("%s: status %d", address, w.Code)
+					}
+				}
+			}
+			if got := len(e.sender.messages()); got != tc.wantMails {
+				t.Fatalf("%d mails, want %d", got, tc.wantMails)
+			}
+		})
+	}
+}
+
+// TestKeys_mailboxKey pins which spellings share the key of a send counter.
+func TestKeys_mailboxKey(t *testing.T) {
+	t.Parallel()
+	k := deriveKeys(testSecret)
+	cases := []struct {
+		name string
+		a, b string
+		same bool
+	}{
+		{"gmail dots", "ada.quill@gmail.com", "adaquill@gmail.com", true},
+		{"gmail plus tag", "adaquill+news@gmail.com", "adaquill@gmail.com", true},
+		{"gmail case", "AdaQuill@GMAIL.com", "adaquill@gmail.com", true},
+		{"gmail dots, plus tag and case", "A.da.Quill+x@Gmail.com", "adaquill@gmail.com", true},
+		{"unlisted case", "Ada.Quill@Example.ORG", "ada.quill@example.org", true},
+		{"unlisted dots", "ada.quill@example.org", "adaquill@example.org", false},
+		{"unlisted plus tag", "adaquill+news@example.org", "adaquill@example.org", false},
+		{"googlemail", "adaquill@googlemail.com", "adaquill@gmail.com", false},
+		{"other local part", "bert@gmail.com", "ada@gmail.com", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := k.mailboxKey(tc.a) == k.mailboxKey(tc.b); got != tc.same {
+				t.Fatalf("%q and %q share a key: %v, want %v", tc.a, tc.b, got, tc.same)
+			}
+		})
+	}
+}
+
+// TestKeys_mailboxKeyIsTheHashOfTheMailboxKey pins the counter key as the HMAC
+// of mail.MailboxKey under the mailbox key, and that an address without a dot
+// or a tag keeps the key an earlier version gave it, so its running counter
+// is read after an upgrade.
+func TestKeys_mailboxKeyIsTheHashOfTheMailboxKey(t *testing.T) {
+	t.Parallel()
+	k := deriveKeys(testSecret)
+	for _, address := range []string{"adaquill@gmail.com", "adaquill@example.org", "Adaquill@Example.org"} {
+		var want Key
+		copy(want[:], mac(k.mailbox, []byte(strings.ToLower(address))))
+		if got := k.mailboxKey(address); got != want {
+			t.Errorf("%q: the counter key is not the keyed hash of the lower case address", address)
+		}
+	}
+	var dotted Key
+	copy(dotted[:], mac(k.mailbox, []byte("ada.quill@gmail.com")))
+	if k.mailboxKey("ada.quill@gmail.com") == dotted {
+		t.Error("a dotted Gmail address still has the key of its own spelling")
+	}
+}
+
+// countingStore counts the calls of Update.
+type countingStore struct {
+	*MemoryStore
+	updates atomic.Int64
+}
+
+func (s *countingStore) Update(ctx context.Context, key Key, fn func(*Entry) error) error {
+	s.updates.Add(1)
+	return s.MemoryStore.Update(ctx, key, fn)
+}
+
+// TestRequest_answersAndUpdatesAlikeWhateverTheBudget pins that a request
+// that the budget of a mailbox refuses looks like one it allows: the same
+// answer and the same two store updates, at a folded and an unfolded domain.
+func TestRequest_answersAndUpdatesAlikeWhateverTheBudget(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name          string
+		first, second string
+	}{
+		{"gmail spelling refused within the interval", "ada.quill@gmail.com", "adaquill+news@gmail.com"},
+		{"unlisted domain, the same address refused within the interval", "ada.quill@example.org", "Ada.Quill@example.org"},
+		{"unlisted domain, another spelling allowed", "ada.quill@example.org", "adaquill@example.org"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := &countingStore{MemoryStore: NewMemoryStore(0)}
+			e := newEnv(t, func(c *Config) { c.Store = store })
+			a := e.request(t, tc.first)
+			before := store.updates.Load()
+			b := e.request(t, tc.second)
+			if got := store.updates.Load() - before; got != 2 {
+				t.Errorf("the second request ran %d store updates, want 2", got)
+			}
+			if before != 2 {
+				t.Errorf("the first request ran %d store updates, want 2", before)
+			}
+			if a.Code != b.Code || a.Body.String() != b.Body.String() {
+				t.Errorf("answers differ: %d %q and %d %q", a.Code, a.Body, b.Code, b.Body)
 			}
 		})
 	}

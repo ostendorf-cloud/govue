@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/ostendorf-cloud/govue/mail"
 )
 
 // MinSecretLen is the shortest Config.Secret.
@@ -56,26 +58,13 @@ func deriveKeys(secret []byte) keys {
 	}
 }
 
-// mailbox folds an address to the mailbox the send counter is kept for: lower
-// case, and a "+tag" at the end of the local part removed. Dots and other
-// provider specific aliases are not folded, see the package doc.
-func mailbox(address string) string {
-	address = strings.ToLower(address)
-	at := strings.LastIndexByte(address, '@')
-	if at <= 0 {
-		return address
-	}
-	local, domain := address[:at], address[at:]
-	if plus := strings.IndexByte(local, '+'); plus > 0 {
-		local = local[:plus]
-	}
-	return local + domain
-}
-
-// mailboxKey is the key of the send counter of the mailbox of address.
+// mailboxKey is the key of the send counter of the mailbox of address: a keyed
+// hash of [mail.MailboxKey], which folds the spellings of one mailbox for the
+// providers on its list and keeps every other address as written, see the
+// package doc.
 func (k keys) mailboxKey(address string) Key {
 	var out Key
-	copy(out[:], mac(k.mailbox, []byte(mailbox(address))))
+	copy(out[:], mac(k.mailbox, []byte(mail.MailboxKey(address))))
 	return out
 }
 
