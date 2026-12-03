@@ -4,11 +4,9 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -129,22 +127,6 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// oidcAccountID is the account id of a sign in through a provider. A subject
-// is unique per issuer only, so the id is derived from the pair: with two
-// providers the same subject at two issuers is two accounts. Each part goes
-// into the hash behind its length, so no two pairs can produce one input, and
-// the prefix keeps the id apart from the ids of the local accounts. The hash
-// is stable, so the same pair reaches the same account on every sign in.
-func oidcAccountID(issuer, subject string) string {
-	h := sha256.New()
-	for _, part := range []string{issuer, subject} {
-		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(part))))
-		h.Write([]byte(part))
-	}
-
-	return "oidc-" + base64.RawURLEncoding.EncodeToString(h.Sum(nil))
-}
-
 // loginStart begins an OIDC login: it mints the login state, signs it into
 // the codec's login cookie, which carries it to the callback and expires with
 // the codec's login lifetime, and redirects the browser
@@ -213,16 +195,30 @@ func (a *app) signInCallback(name string) func(http.ResponseWriter, *http.Reques
 			return api.Unauthenticated("login could not be completed, please try again")
 		}
 
-		// An account that waits for its removal gets no session on this path
-		// either. The answer is the one of a failed exchange.
-		accountID := oidcAccountID(identity.Issuer, identity.Subject)
-		if a.accountStore.queued(accountID) {
+		// The identity signs in as the account it is linked to. An identity
+		// without one gets a new account only while the registration switch
+		// allows it, and only with a verified email address that no account
+		// holds. Every refusal answers like a failed exchange, so a visitor
+		// learns nothing about the accounts, and the cause goes to the log.
+		resolved, _, err := a.registrar.Resolve(r, identity)
+		if err != nil {
+			a.logger.WarnContext(r.Context(), "sign in through a provider refused",
+				slog.String("provider", name), slog.String("error", err.Error()))
+
 			return api.Unauthenticated("login could not be completed, please try again")
 		}
 
+		// An account that waits for its removal gets no session on this path
+		// either. The answer is the one of a failed exchange.
+		if a.accountStore.queued(resolved.ID) {
+			return api.Unauthenticated("login could not be completed, please try again")
+		}
+
+		// The session carries the login of the account, which the account page
+		// reads back as the login, and not the name the provider chose.
 		if _, err := a.sessions.Start(r.Context(), w, session.Session{
-			Subject:  accountID,
-			Username: identity.Username,
+			Subject:  resolved.ID,
+			Username: resolved.Login,
 			Name:     identity.Name,
 			Email:    identity.Email,
 			Groups:   identity.Groups,

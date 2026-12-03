@@ -65,10 +65,12 @@ func (a *app) buildAccounts() error {
 	handlers, err := account.NewHandlers(account.HandlerConfig{
 		Service: service,
 		// The account id is the session's subject, whatever the login path.
-		// The memory store's ids keep their plain form, since this example
-		// runs no OIDC account next to them. A product that does prefixes one
-		// of the two, for example "local:", because both share the subject
-		// namespace that EndAll keys on.
+		// An account created at the first sign in through a provider is a
+		// local account like any other, so it has the same kind of id and the
+		// two never share an id by chance. A product that gives the provider
+		// accounts their own table prefixes one of the two, for example
+		// "local:", because both share the subject namespace that EndAll keys
+		// on.
 		StartSession: a.startSession,
 		EndSession: func(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
 			return a.sessions.End(ctx, w, r)

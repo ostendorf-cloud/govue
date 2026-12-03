@@ -58,6 +58,51 @@
 // shows one button per provider. The issuer comes from the verified token, so
 // the same subject at two providers is two identities.
 //
+// # Registration through a provider
+//
+// A first sign in through a provider has no local account yet. [OIDCRegistrar]
+// is the helper of the site's sign in callback: after the exchange the site
+// calls [OIDCRegistrar.Resolve] with the verified [oidc.Identity] and starts the
+// session of the account it returns. The identity is the pair of issuer and
+// subject, so the same subject at two providers is two identities.
+//
+// An identity that is linked to an account signs in as that account, with no
+// further question. For an identity without one, Resolve asks
+// [OIDCRegistrarConfig.AllowRegistration] first, the registration switch of the
+// site, which is also the function the site uses for the local signup. A site
+// whose policy is open registration returns nil while its setting is on, one that
+// only closes on request returns an error when it is closed, one that takes
+// everybody returns nil, and one that creates no account through a provider
+// returns an error always. Then the token must carry an email address that the
+// provider marked as verified ([oidc.Identity.EmailVerified]), or the sign in is
+// refused with [ErrEmailMissing] or [ErrEmailUnverified]. The address becomes the
+// login, or the one [OIDCRegistrarConfig.Fields] builds from it, which is also
+// where a site refuses an address, for example by domain. The account has no
+// password and no second factor.
+//
+// An address that an account holds already is refused with [ErrEmailTaken], and
+// nothing is linked. An identity is never linked to an existing account by its
+// address, since that would hand the account to whoever controls a mailbox at
+// the provider. The person signs in with the account's own login and adds the
+// provider on the account page, where the link takes the account from the
+// session. The callback answers every refusal like a failed sign in and logs the
+// cause, so a visitor learns nothing about the accounts of the site.
+//
+// The site implements [OIDCAccounts] over its own tables: the account behind an
+// identity, and one atomic step that creates the account and its link. The
+// store's own uniqueness over the login and over the pair of issuer and subject
+// decides a race, so two first sign ins of one identity create one account and
+// the other signs in as it. An account with a queued deletion is unknown to
+// AccountOf, like on every sign in path.
+//
+// The adapter removes the links of an account together with the account, for
+// example with a foreign key that deletes them. A link that stays behind makes
+// [OIDCAccounts.Register] answer [ErrIdentityLinked] for that identity forever,
+// so the person could never sign in again. The login of a new account is
+// compared with the verified address by [account.FoldLogin], which folds the
+// ASCII letters only, and the store's uniqueness over the login should fold
+// the same way, so an address that differs in letter case is the same address.
+//
 // # The account deletion
 //
 // [Handlers.Delete] needs [Config.DeleteData], [Config.Sender], [Config.From],

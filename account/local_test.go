@@ -620,6 +620,64 @@ func TestSignUp_refusesBeforeAnyWork(t *testing.T) {
 	}
 }
 
+func TestCheckLogin(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		login string
+		want  error
+	}{
+		{"plain address", fakeLogin, nil},
+		{"longest login", strings.Repeat("a", account.MaxLoginLength-len("@example.com")) + "@example.com", nil},
+		{"empty login", "", account.ErrLoginInvalid},
+		{"leading space", " " + fakeLogin, account.ErrLoginInvalid},
+		{"trailing space", fakeLogin + " ", account.ErrLoginInvalid},
+		{"colon", "alice:x@example.com", account.ErrLoginInvalid},
+		{"control character", "alice\n@example.com", account.ErrLoginInvalid},
+		{"invalid UTF-8", "alice\xff@example.com", account.ErrLoginInvalid},
+		{"login too long", strings.Repeat("a", account.MaxLoginLength-len("@example.com")+1) + "@example.com", account.ErrLoginInvalid},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if err := account.CheckLogin(tt.login); !errors.Is(err, tt.want) {
+				t.Fatalf("CheckLogin = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestFoldLogin(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		login string
+		want  string
+	}{
+		{"lower case stays", "alice@example.com", "alice@example.com"},
+		{"ASCII upper case folds", "Alice.B@Example.COM", "alice.b@example.com"},
+		{"digits and punctuation stay", "A-1_+@X.y", "a-1_+@x.y"},
+		{"empty", "", ""},
+		{"Kelvin sign stays", "Kprobe@example.com", "Kprobe@example.com"},
+		{"capital dotted I stays", "İx@example.com", "İx@example.com"},
+		{"invalid UTF-8 stays", "A\xff@example.com", "a\xff@example.com"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := account.FoldLogin(tt.login); got != tt.want {
+				t.Fatalf("FoldLogin(%q) = %q, want %q", tt.login, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSignUp_longestLogin(t *testing.T) {
 	t.Parallel()
 

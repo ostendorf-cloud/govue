@@ -17,6 +17,7 @@ import (
 	"github.com/ostendorf-cloud/govue/api"
 	"github.com/ostendorf-cloud/govue/mail"
 	"github.com/ostendorf-cloud/govue/middleware"
+	"github.com/ostendorf-cloud/govue/oidc"
 )
 
 // errQueuedAccount is what a sign in of an account with a queued deletion
@@ -51,10 +52,17 @@ type renamedLogins struct {
 	// way in refuses such an account, see FindByLogin and currentIdentity.
 	deletions *page.MemoryDeletions
 
-	byLogin map[string]string // current login to account id
+	// byLogin is keyed by account.FoldLogin of the login, so two logins that
+	// differ only in the case of an ASCII letter are one login. login keeps the
+	// login as it was given.
+	byLogin map[string]string // folded current login to account id
 	login   map[string]string // account id to current login
 	origin  map[string]string // account id to the alias the inner store holds
 	created int
+
+	// removed runs after an account is given up, with its id. The links of the
+	// identities set it, so they leave with the account.
+	removed func(id string)
 }
 
 var _ account.Store = (*renamedLogins)(nil)
@@ -71,16 +79,23 @@ func newRenamedLogins(inner *accounttest.MemoryStore) *renamedLogins {
 	return s
 }
 
-// remove gives up the account: its login is free again. The deletion queue
-// calls it once, when the job removes the account. A product runs a DELETE
-// over its own accounts table.
+// remove gives up the account: its login is free again and its identity links
+// are gone, so the same identity can register a new account. The deletion
+// queue calls it once, when the job removes the account. A product runs a
+// DELETE over its own accounts table, with a foreign key that removes the link
+// rows.
 func (s *renamedLogins) remove(_ context.Context, id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	delete(s.byLogin, s.login[id])
+	delete(s.byLogin, account.FoldLogin(s.login[id]))
 	delete(s.login, id)
 	delete(s.origin, id)
+	s.mu.Unlock()
+
+	// The links have a lock of their own, taken before this one by Register.
+	// It is taken here after this one is released, so the order holds.
+	if s.removed != nil {
+		s.removed(id)
+	}
 
 	return nil
 }
@@ -93,7 +108,8 @@ func (s *renamedLogins) Create(ctx context.Context, rec account.Record) (account
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, taken := s.byLogin[rec.Login]; taken {
+	key := account.FoldLogin(rec.Login)
+	if _, taken := s.byLogin[key]; taken {
 		return account.Record{}, account.ErrConflict
 	}
 
@@ -111,7 +127,7 @@ func (s *renamedLogins) Create(ctx context.Context, rec account.Record) (account
 	}
 
 	created.Login = rec.Login
-	s.byLogin[rec.Login] = created.ID
+	s.byLogin[key] = created.ID
 	s.login[created.ID] = rec.Login
 	s.origin[created.ID] = alias
 
@@ -121,8 +137,9 @@ func (s *renamedLogins) Create(ctx context.Context, rec account.Record) (account
 // FindByLogin implements [account.Store].
 func (s *renamedLogins) FindByLogin(ctx context.Context, login string) (account.Record, error) {
 	s.mu.Lock()
-	id, ok := s.byLogin[login]
+	id, ok := s.byLogin[account.FoldLogin(login)]
 	origin := s.origin[id]
+	current := s.login[id]
 	s.mu.Unlock()
 
 	// A queued account cannot sign in: the password path finds nothing, the
@@ -136,9 +153,20 @@ func (s *renamedLogins) FindByLogin(ctx context.Context, login string) (account.
 		return account.Record{}, err
 	}
 
-	rec.Login = login
+	rec.Login = current
 
 	return rec, nil
+}
+
+// loginOf returns the current login of an account, and false for an account
+// that does not exist or was given up.
+func (s *renamedLogins) loginOf(id string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	login, ok := s.login[id]
+
+	return login, ok
 }
 
 // loginTaken reports whether any account holds the login, the caller's own
@@ -147,7 +175,7 @@ func (s *renamedLogins) loginTaken(login string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	_, taken := s.byLogin[login]
+	_, taken := s.byLogin[account.FoldLogin(login)]
 
 	return taken
 }
@@ -163,12 +191,12 @@ func (s *renamedLogins) setLogin(id, oldLogin, newLogin string) error {
 	if s.login[id] != oldLogin || s.queued(id) {
 		return page.ErrConflict
 	}
-	if _, taken := s.byLogin[newLogin]; taken {
+	if _, taken := s.byLogin[account.FoldLogin(newLogin)]; taken {
 		return page.ErrConflict
 	}
 
-	delete(s.byLogin, oldLogin)
-	s.byLogin[newLogin] = id
+	delete(s.byLogin, account.FoldLogin(oldLogin))
+	s.byLogin[account.FoldLogin(newLogin)] = id
 	s.login[id] = newLogin
 
 	return nil
@@ -256,6 +284,26 @@ func (a *app) deleteAccountData(ctx context.Context, accountID string) error {
 	return a.sessions.EndAll(ctx, accountID)
 }
 
+// errRegistrationClosed is what the registration switch answers while the
+// application keeps its registration closed.
+var errRegistrationClosed = errors.New("example: registration is closed")
+
+// allowRegistration is the registration switch of the first sign in through a
+// provider. It follows ALLOW_SIGNUP, the setting that also decides whether the
+// local signup route is mounted, see mountAccounts. The two are separate gates
+// that read one setting: the route is absent when the setting is off, and this
+// function answers the callback. An application with another policy writes its
+// own function here, for example one that reads a setting of the site, and
+// passes the same one as account.HandlerConfig.AllowSignup so that both ways in
+// follow it.
+func (a *app) allowRegistration(*http.Request) error {
+	if a.cfg.allowSignup {
+		return nil
+	}
+
+	return errRegistrationClosed
+}
+
 // buildAccountPage wires the account page over the same service as the account
 // handlers. It takes the one limiter value that ChangePassword was built with,
 // so a wrong password on the password route or on the mail change spends the
@@ -263,7 +311,24 @@ func (a *app) deleteAccountData(ctx context.Context, accountID string) error {
 func (a *app) buildAccountPage(service *account.Service, logins *renamedLogins) error {
 	a.pageSender = &fakeSender{}
 	a.pagePending = page.NewMemoryStore(0)
-	a.pageLinks = newMemoryLinks()
+	a.pageLinks = newMemoryLinks(logins)
+
+	// The first sign in through a provider creates a local account when the
+	// site allows it. The switch follows ALLOW_SIGNUP like the local signup
+	// route, which mountAccounts mounts only when it is set, and the account
+	// is the address the provider verified, in lower case. An identity whose
+	// address an account holds is refused and never linked.
+	registrar, err := page.NewOIDCRegistrar(page.OIDCRegistrarConfig{
+		Accounts:          a.pageLinks,
+		AllowRegistration: a.allowRegistration,
+		Fields: func(_ context.Context, id oidc.Identity) (account.Record, error) {
+			return account.Record{Login: account.FoldLogin(id.Email)}, nil
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("example: registration through a provider: %w", err)
+	}
+	a.registrar = registrar
 
 	handlers, err := page.New(page.Config{
 		Accounts:        service,

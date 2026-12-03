@@ -47,18 +47,35 @@ var supportedAlgs = map[string]algSpec{
 
 // idClaims are the claims of an ID token this package reads by name. aud is
 // kept raw because it is a string or an array of them, and the group claim is
-// read separately since its name is configurable.
+// read separately since its name is configurable. email_verified is kept raw
+// too: the specification says boolean, and some providers send a string.
 type idClaims struct {
-	Issuer   string          `json:"iss"`
-	Subject  string          `json:"sub"`
-	Audience json.RawMessage `json:"aud"`
-	AZP      string          `json:"azp"`
-	Exp      *float64        `json:"exp"`
-	Iat      *float64        `json:"iat"`
-	Nonce    string          `json:"nonce"`
-	Username string          `json:"preferred_username"`
-	Name     string          `json:"name"`
-	Email    string          `json:"email"`
+	Issuer        string          `json:"iss"`
+	Subject       string          `json:"sub"`
+	Audience      json.RawMessage `json:"aud"`
+	AZP           string          `json:"azp"`
+	Exp           *float64        `json:"exp"`
+	Iat           *float64        `json:"iat"`
+	Nonce         string          `json:"nonce"`
+	Username      string          `json:"preferred_username"`
+	Name          string          `json:"name"`
+	Email         string          `json:"email"`
+	EmailVerified json.RawMessage `json:"email_verified"`
+}
+
+// emailVerified reads the email_verified claim. Only the boolean true and the
+// string "true" count. A missing claim, false, null and any other shape are
+// not verified, and none of them fails the login: the claim says something
+// about the address, not about who logged in.
+func emailVerified(raw json.RawMessage) bool {
+	var flag bool
+	if json.Unmarshal(raw, &flag) == nil {
+		return flag
+	}
+
+	var text string
+
+	return json.Unmarshal(raw, &text) == nil && text == "true"
 }
 
 // verifyIDToken checks the signature first and the claims second, and returns
@@ -211,6 +228,8 @@ func (p *Provider) checkClaims(c idClaims, groups []string, raw, nonce string) (
 		Groups:    groups,
 		IDToken:   raw,
 		ExpiresAt: expiresAt,
+
+		EmailVerified: emailVerified(c.EmailVerified),
 	}, nil
 }
 

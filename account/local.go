@@ -181,6 +181,37 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}, nil
 }
 
+// CheckLogin reports whether login may be the login of a new account: it
+// answers [ErrLoginInvalid] for the cases that error lists and nil otherwise.
+// [Service.SignUp] runs it before any work, and a site that creates an account
+// by another path, for example from a verified OIDC identity, runs it too, so
+// both paths accept the same logins.
+func CheckLogin(login string) error {
+	if !validLabel(login, MaxLoginLength) || strings.TrimSpace(login) != login {
+		return ErrLoginInvalid
+	}
+
+	return nil
+}
+
+// FoldLogin returns login with the ASCII letters A to Z in lower case and every
+// other byte unchanged. It is the one case rule for a login that is a mail
+// address: a store that treats two logins that differ only in case as one, and
+// a site that derives a login from a verified address, both use it, so they
+// cannot disagree. It is no Unicode folding on purpose. [strings.ToLower] and
+// [strings.EqualFold] map a few non ASCII letters, among them U+212A KELVIN SIGN,
+// onto ASCII letters, which would make two different addresses one login.
+func FoldLogin(login string) string {
+	b := []byte(login)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+
+	return string(b)
+}
+
 // SignUp creates an account for login with password and a fresh TOTP secret,
 // and returns its identity with the enrolment to show once. The secret is
 // unconfirmed: the account cannot log in until [Service.ConfirmTOTP] has seen
@@ -203,8 +234,8 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 // [ErrPasswordTooLong], checked before any hashing. [ErrHashingBusy] means
 // nothing was created.
 func (s *Service) SignUp(ctx context.Context, login, password string) (Identity, Enrolment, error) {
-	if !validLabel(login, MaxLoginLength) || strings.TrimSpace(login) != login {
-		return Identity{}, Enrolment{}, ErrLoginInvalid
+	if err := CheckLogin(login); err != nil {
+		return Identity{}, Enrolment{}, err
 	}
 	if err := CheckPassword(password); err != nil {
 		return Identity{}, Enrolment{}, err
