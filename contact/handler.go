@@ -45,15 +45,18 @@ const (
 	// DefaultMaxBodyBytes is the body cap of a submission.
 	DefaultMaxBodyBytes int64 = 64 << 10
 	// DefaultSendTimeout bounds one send, over the dial and the conversation.
-	DefaultSendTimeout = 10 * time.Second
+	// It is [mail.DefaultSendTimeout], the one default of the mail limits.
+	DefaultSendTimeout = mail.DefaultSendTimeout
 	// MaxLimiterKeys bounds the keys of the limiters this package builds.
 	MaxLimiterKeys = 100_000
 
-	// DefaultClientBurst and DefaultClientPer are the submissions of one client.
-	DefaultClientBurst = 5
-	DefaultClientPer   = 10 * time.Minute
-	// DefaultMailBurst and DefaultMailPer are the mails of the whole process.
-	DefaultMailBurst = 50
+	// DefaultClientBurst and DefaultClientPer are the submissions of one
+	// client, [mail.DefaultClientRequests] per [mail.DefaultClientWindow].
+	DefaultClientBurst = mail.DefaultClientRequests
+	DefaultClientPer   = mail.DefaultClientWindow
+	// DefaultMailBurst and DefaultMailPer are the mails of the whole process,
+	// [mail.DefaultProcessSendsPerHour] per hour.
+	DefaultMailBurst = mail.DefaultProcessSendsPerHour
 	DefaultMailPer   = time.Hour
 	// DefaultChallengeBurst and DefaultChallengePer are the challenges one
 	// client may fetch.
@@ -86,8 +89,14 @@ type Config struct {
 	From string
 	To   []string
 
-	// Limiter limits Submit per client. Nil means 5 per 10 minutes and
-	// [MaxLimiterKeys] keys.
+	// Limits is the shared set of mail limits. A zero field takes its
+	// default, see [mail.DefaultLimits]. It sets the Limiter, the MailLimiter
+	// and the SendTimeout below when those are not set themselves, and
+	// [New] refuses a value out of range.
+	Limits mail.Limits
+
+	// Limiter limits Submit per client. Nil means Limits.ClientRequests per
+	// Limits.ClientWindow (5 per 10 minutes) and [MaxLimiterKeys] keys.
 	//
 	// The default allows 30 submissions per hour per key, and the default
 	// MailLimiter ceiling is 50 per hour. Only a verified proof of work takes a
@@ -100,7 +109,7 @@ type Config struct {
 	Limiter *ratelimit.Limiter
 	// MailLimiter is the global ceiling on sent mails. A mail takes a token
 	// whether or not the send succeeds, so a failing server cannot be used to
-	// retry without limit. Nil means 50 per hour. The ceiling is the control
+	// retry without limit. Nil means Limits.ProcessSendsPerHour (50) per hour. The ceiling is the control
 	// against a flood of mail and also the way a few valid clients lock the
 	// form out for everyone, see Limiter. The refusal logs one throttled
 	// warning per minute, which a site should watch.
@@ -167,7 +176,8 @@ type Config struct {
 
 	// MaxBodyBytes is the body cap. Zero means [DefaultMaxBodyBytes].
 	MaxBodyBytes int64
-	// SendTimeout bounds a send. Zero means [DefaultSendTimeout]. The send is
+	// SendTimeout bounds a send. Zero means Limits.SendTimeout, which
+	// defaults to [DefaultSendTimeout]. The send is
 	// not cancelled when the visitor leaves. The default is 10 s. Keep it below
 	// the server's write timeout (30 s by default in httpserver), or a slow send can finish after
 	// the answer can no longer be written. A send still running at shutdown can
@@ -206,6 +216,10 @@ type Handler struct {
 // handlers answer 503 until they are set, so a site boots without them. A bad
 // From, To or trusted origin is an error.
 func New(cfg Config) (*Handler, error) {
+	if err := cfg.Limits.Validate(); err != nil {
+		return nil, fmt.Errorf("contact: %w", err)
+	}
+	limits := cfg.Limits.WithDefaults()
 	h := &Handler{
 		pow:      cfg.PoW,
 		sender:   cfg.Sender,
@@ -223,10 +237,10 @@ func New(cfg Config) (*Handler, error) {
 		consent:  cfg.RequireConsent,
 	}
 	if h.clients == nil {
-		h.clients = ratelimit.New(DefaultClientBurst, DefaultClientPer, MaxLimiterKeys)
+		h.clients = ratelimit.New(limits.ClientRequests, limits.ClientWindow, MaxLimiterKeys)
 	}
 	if h.mails == nil {
-		h.mails = ratelimit.New(DefaultMailBurst, DefaultMailPer, 1)
+		h.mails = ratelimit.New(limits.ProcessSendsPerHour, DefaultMailPer, 1)
 	}
 	challenges := cfg.ChallengeLimiter
 	if challenges == nil {
@@ -249,7 +263,7 @@ func New(cfg Config) (*Handler, error) {
 		h.maxBody = DefaultMaxBodyBytes
 	}
 	if h.timeout <= 0 {
-		h.timeout = DefaultSendTimeout
+		h.timeout = limits.SendTimeout
 	}
 	if h.now == nil {
 		h.now = time.Now
