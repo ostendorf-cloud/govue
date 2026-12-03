@@ -464,6 +464,89 @@ func TestSignInRefusesWhenNoAccountMayBeCreated(t *testing.T) {
 	}
 }
 
+// The address of the provider only differs from the login of an account in the
+// case of its letters: it is the same address, so no second account is made and
+// the identity is not linked.
+func TestSignInRefusesTheAddressOfAnAccountInAnotherCase(t *testing.T) {
+	t.Parallel()
+	a, _ := newSetAppOver(t, newSigningProviders(t))
+
+	rec, err := a.accountStore.Create(t.Context(), account.Record{Login: emailOf(keycloakIssuer, "Probe-subject")})
+	if err != nil {
+		t.Fatalf("create the existing account: %v", err)
+	}
+
+	const subject = "probe-SUBJECT"
+
+	w := callbackAt(t, a, "keycloak", subject, "")
+	if w.Code != http.StatusUnauthorized || sessionCookie(a, w) != nil {
+		t.Fatalf("callback = %d with session %t, want 401 and none", w.Code, sessionCookie(a, w) != nil)
+	}
+
+	if _, err := a.pageLinks.AccountOf(t.Context(), keycloakIssuer, subject); !errors.Is(err, page.ErrNotFound) {
+		t.Errorf("the refused sign in linked the identity: %v", err)
+	}
+
+	if linked, _ := a.pageLinks.Linked(t.Context(), rec.ID); linked {
+		t.Error("the identity was linked to the account that holds the address")
+	}
+}
+
+// U+212A KELVIN SIGN is no ASCII k. The account of an address that starts with
+// it keeps that address as its login, and the address with the letter k stays a
+// different account.
+func TestSignInKeepsANonASCIILetterInTheLogin(t *testing.T) {
+	t.Parallel()
+	a, _ := newSetAppOver(t, newSigningProviders(t))
+
+	const (
+		kelvin = "Kprobe"
+		ascii  = "kprobe"
+	)
+
+	first := signInAt(t, a, "keycloak", kelvin)
+	if want := emailOf(keycloakIssuer, kelvin); first.Username != want {
+		t.Fatalf("login = %q, want the address as verified, %q", first.Username, want)
+	}
+
+	if _, ok := idOfLogin(t, a, emailOf(keycloakIssuer, ascii)); ok {
+		t.Fatal("the address with the letter k is held by an account that was made for the Kelvin sign")
+	}
+
+	second := signInAt(t, a, "keycloak", ascii)
+	if second.Subject == first.Subject {
+		t.Errorf("both addresses reached the account %q", first.Subject)
+	}
+}
+
+// Removing an account removes its links. The same identity then signs in for
+// the first time again and gets a new account, instead of a refusal for good.
+func TestSignInAfterTheAccountWasRemovedCreatesANewAccount(t *testing.T) {
+	t.Parallel()
+	a, _ := newSetAppOver(t, newSigningProviders(t))
+
+	const subject = "removed-subject"
+
+	first := signInAt(t, a, "keycloak", subject)
+
+	if err := a.accountStore.remove(t.Context(), first.Subject); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	if _, err := a.pageLinks.AccountOf(t.Context(), keycloakIssuer, subject); !errors.Is(err, page.ErrNotFound) {
+		t.Errorf("AccountOf after the removal = %v, want ErrNotFound", err)
+	}
+
+	if linked, _ := a.pageLinks.Linked(t.Context(), first.Subject); linked {
+		t.Error("the removed account still has a linked identity")
+	}
+
+	again := signInAt(t, a, "keycloak", subject)
+	if again.Subject == "" || again.Subject == first.Subject {
+		t.Errorf("sign in after the removal reached %q, want a new account next to %q", again.Subject, first.Subject)
+	}
+}
+
 func TestLoadConfigReadsSeveralProviders(t *testing.T) {
 	t.Parallel()
 

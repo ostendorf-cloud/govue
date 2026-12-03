@@ -650,6 +650,34 @@ func TestCheckLogin(t *testing.T) {
 	}
 }
 
+func TestFoldLogin(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		login string
+		want  string
+	}{
+		{"lower case stays", "alice@example.com", "alice@example.com"},
+		{"ASCII upper case folds", "Alice.B@Example.COM", "alice.b@example.com"},
+		{"digits and punctuation stay", "A-1_+@X.y", "a-1_+@x.y"},
+		{"empty", "", ""},
+		{"Kelvin sign stays", "Kprobe@example.com", "Kprobe@example.com"},
+		{"capital dotted I stays", "İx@example.com", "İx@example.com"},
+		{"invalid UTF-8 stays", "A\xff@example.com", "a\xff@example.com"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := account.FoldLogin(tt.login); got != tt.want {
+				t.Fatalf("FoldLogin(%q) = %q, want %q", tt.login, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSignUp_longestLogin(t *testing.T) {
 	t.Parallel()
 

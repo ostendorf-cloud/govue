@@ -839,8 +839,19 @@ The design of the library and the reasoning behind it.
   sign in and logs the cause. A visitor learns nothing about which addresses have accounts.
 - The account has no password and no second factor, whatever the `Fields` hook returns, so a
   password login cannot reach it. The hook builds the login, which must be the verified address
-  up to letter case, and is the place for the site's own rules, such as a list of allowed
-  domains.
+  up to the case of the ASCII letters, and is the place for the site's own rules, such as a list
+  of allowed domains.
+- The case rule is `account.FoldLogin`: the ASCII letters A to Z become lower case and nothing
+  else changes. The registrar compares with it, the example hook builds the login with it and the
+  example store keys its logins by it. Unicode folding is not used, because `strings.ToLower` and
+  `strings.EqualFold` map U+212A (Kelvin sign) to the ASCII letter k, which would turn the address
+  of one person into the login of another. A store whose login uniqueness is case insensitive
+  uses the same function, so an address that differs from a held login in case only is a taken
+  address and never a second account.
+- The links belong to the account. `OIDCAccounts` is told to remove them together with the
+  account, for example with a foreign key that deletes them. A link left behind would make
+  `Register` answer `ErrIdentityLinked` for that identity for good, and the person could not sign
+  in or register again. The example removes the links in the same call that removes the account.
 - Two first sign ins of one identity may run together. `OIDCAccounts.Register` is one atomic step
   over a unique login and a unique pair of issuer and subject, so exactly one creates the
   account. The other gets a conflict, looks the identity up again and signs in as the winner. A

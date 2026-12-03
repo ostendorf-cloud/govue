@@ -95,6 +95,14 @@
 // the other signs in as it. An account with a queued deletion is unknown to
 // AccountOf, like on every sign in path.
 //
+// The adapter removes the links of an account together with the account, for
+// example with a foreign key that deletes them. A link that stays behind makes
+// [OIDCAccounts.Register] answer [ErrIdentityLinked] for that identity forever,
+// so the person could never sign in again. The login of a new account is
+// compared with the verified address by [account.FoldLogin], which folds the
+// ASCII letters only, and the store's uniqueness over the login should fold
+// the same way, so an address that differs in letter case is the same address.
+//
 // # The account deletion
 //
 // [Handlers.Delete] needs [Config.DeleteData], [Config.Sender], [Config.From],

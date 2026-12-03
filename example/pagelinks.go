@@ -64,7 +64,27 @@ var _ page.OIDCAccounts = (*memoryLinks)(nil)
 type identity struct{ issuer, subject string }
 
 func newMemoryLinks(logins *renamedLogins) *memoryLinks {
-	return &memoryLinks{logins: logins, owner: map[identity]string{}, accounts: map[string]bool{}}
+	m := &memoryLinks{logins: logins, owner: map[identity]string{}, accounts: map[string]bool{}}
+	if logins != nil {
+		logins.removed = m.dropAccount
+	}
+
+	return m
+}
+
+// dropAccount removes every link of an account that was removed, so each of
+// its identities can register again.
+func (m *memoryLinks) dropAccount(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for key, owner := range m.owner {
+		if owner == id {
+			delete(m.owner, key)
+		}
+	}
+
+	delete(m.accounts, id)
 }
 
 // AccountOf returns the account that holds the identity. An account that waits

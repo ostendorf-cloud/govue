@@ -194,6 +194,24 @@ func CheckLogin(login string) error {
 	return nil
 }
 
+// FoldLogin returns login with the ASCII letters A to Z in lower case and every
+// other byte unchanged. It is the one case rule for a login that is a mail
+// address: a store that treats two logins that differ only in case as one, and
+// a site that derives a login from a verified address, both use it, so they
+// cannot disagree. It is no Unicode folding on purpose. [strings.ToLower] and
+// [strings.EqualFold] map a few non ASCII letters, among them U+212A KELVIN SIGN,
+// onto ASCII letters, which would make two different addresses one login.
+func FoldLogin(login string) string {
+	b := []byte(login)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+
+	return string(b)
+}
+
 // SignUp creates an account for login with password and a fresh TOTP secret,
 // and returns its identity with the enrolment to show once. The secret is
 // unconfirmed: the account cannot log in until [Service.ConfirmTOTP] has seen

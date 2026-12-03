@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/ostendorf-cloud/govue/account"
 	"github.com/ostendorf-cloud/govue/oidc"
@@ -52,7 +51,18 @@ var (
 // and an error text must not carry a login or a subject.
 //
 // An adapter over SQL keeps the pair in a table with a unique key over issuer
-// and subject, and the account id in a column of that table.
+// and subject, and the account id in a column of that table. A foreign key
+// that removes the rows with the account keeps the lifecycle in one place.
+//
+// The links live and die with the account. When the site removes an account,
+// for example in [Store.DeleteAccount], it removes every link of that
+// account in the same step. A link that outlives its account leaves the
+// identity without a way in: [OIDCAccounts.Register] answers
+// [ErrIdentityLinked] for it forever and no account can be created for it.
+//
+// The login uniqueness of the store should fold case with [account.FoldLogin],
+// so that an address that differs from a held login only in the case of its
+// ASCII letters is a conflict.
 type OIDCAccounts interface {
 	// AccountOf returns the account that holds the identity, with its current
 	// login, or [ErrNotFound]. An account that must not sign in, because its
@@ -94,10 +104,13 @@ type OIDCRegistrarConfig struct {
 	// list of allowed domains, which it enforces by returning an error. Nil
 	// uses the verified address as the login, unchanged.
 	//
-	// The login of the record must be the verified address, letter case
-	// aside, which is what makes the store's uniqueness the refusal of an
-	// address that an account holds already. The hook may fold the case the
-	// way the site's store does. The ID, the password hash and the TOTP
+	// The login of the record must be the verified address, the case of the
+	// ASCII letters aside, which is what makes the store's uniqueness the
+	// refusal of an address that an account holds already. The comparison
+	// is [account.FoldLogin], and no other letter folds: an address with a
+	// non ASCII letter that Unicode folds to an ASCII one is a different
+	// address. A store that treats logins as case insensitive must use the
+	// same function, and the hook may use it too. The ID, the password hash and the TOTP
 	// secret it returns are dropped: an account created here has no password
 	// and no second factor, and cannot sign in with one.
 	Fields func(ctx context.Context, id oidc.Identity) (account.Record, error)
@@ -224,7 +237,7 @@ func (g *OIDCRegistrar) record(ctx context.Context, id oidc.Identity) (account.R
 		return account.Record{}, err
 	}
 
-	if !strings.EqualFold(rec.Login, id.Email) {
+	if account.FoldLogin(rec.Login) != account.FoldLogin(id.Email) {
 		return account.Record{}, errRegisterLogin
 	}
 

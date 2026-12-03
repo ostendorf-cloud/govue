@@ -279,7 +279,8 @@ repeated here.
   its account, an unlinked one gets an account only if the site's registration switch allows it
   and the token carries a verified email (`oidc.Identity.EmailVerified`), and an address an account
   holds is refused and never linked. The site's `OIDCAccounts` creates account and link in one
-  step, so `account.Store` gains no method.
+  step, so `account.Store` gains no method, and removes the links with the account.
+  `account.FoldLogin` folds ASCII letters only and is the one case rule for such a login.
 - `passkey` holds WebAuthn passkeys next to the password and TOTP login: `Config`, the five
   method `Store`, the single use `ChallengeStore` with a bounded in memory default, and the JSON
   handlers. It imports `account` for `Identity` only and never `session`. Its `StartSession` has

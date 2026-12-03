@@ -29,7 +29,7 @@ const (
 type fakeAccounts struct {
 	mu       sync.Mutex
 	next     int
-	logins   map[string]string // login to account id
+	logins   map[string]string // folded login to account id
 	byID     map[string]string // account id to login
 	links    map[[2]string]string
 	records  []account.Record
@@ -62,7 +62,7 @@ func (f *fakeAccounts) add(login string) string {
 func (f *fakeAccounts) addLocked(login string) string {
 	f.next++
 	id := "acct-" + strconv.Itoa(f.next)
-	f.logins[login] = id
+	f.logins[account.FoldLogin(login)] = id
 	f.byID[id] = login
 
 	return id
@@ -105,7 +105,7 @@ func (f *fakeAccounts) Register(_ context.Context, rec account.Record, issuer, s
 		return account.Record{}, ErrIdentityLinked
 	}
 
-	if _, taken := f.logins[rec.Login]; taken {
+	if _, taken := f.logins[account.FoldLogin(rec.Login)]; taken {
 		return account.Record{}, account.ErrConflict
 	}
 
@@ -286,9 +286,12 @@ func TestOIDCRegistrar_refusals(t *testing.T) {
 			name:     "email of an existing account in another case",
 			existing: regEmail,
 			identity: func(i *oidc.Identity) { i.Email = strings.ToUpper(regEmail) },
-			// The fake store is case sensitive, so the upper case address is
-			// a new login. The refusal of the other case is the store's.
-			want: nil,
+			want:     ErrEmailTaken,
+		},
+		{
+			name:     "existing account in another case than the address",
+			existing: "New@Example.test",
+			want:     ErrEmailTaken,
 		},
 		{
 			name:     "no subject",
@@ -374,6 +377,32 @@ func TestOIDCRegistrar_emailMatchNeverLinks(t *testing.T) {
 	}
 }
 
+// An address with U+212A KELVIN SIGN is not the address with the letter k, so
+// it neither collides with the account of the ASCII address nor becomes its
+// login.
+func TestOIDCRegistrar_kelvinSignIsNoASCIILetter(t *testing.T) {
+	t.Parallel()
+
+	store := newFakeAccounts()
+	store.add("kprobe@example.test")
+
+	id := regIdentity()
+	id.Email = "Kprobe@example.test"
+
+	got, created, err := newRegistrar(t, store, openRegistration).Resolve(regRequest(t), id)
+	if err != nil || !created {
+		t.Fatalf("Resolve = %+v, %t, %v, want a new account", got, created, err)
+	}
+
+	if got.Login != id.Email {
+		t.Errorf("login = %q, want the address as the provider verified it, %q", got.Login, id.Email)
+	}
+
+	if store.accountCount() != 2 {
+		t.Errorf("%d accounts, want 2", store.accountCount())
+	}
+}
+
 func TestOIDCRegistrar_registrationSwitchGetsTheRequest(t *testing.T) {
 	t.Parallel()
 
@@ -433,9 +462,10 @@ func TestOIDCRegistrar_fieldsHook(t *testing.T) {
 	})
 
 	tests := []struct {
-		name string
-		hook func(context.Context, oidc.Identity) (account.Record, error)
-		want error
+		name     string
+		hook     func(context.Context, oidc.Identity) (account.Record, error)
+		identity func(*oidc.Identity)
+		want     error
 	}{
 		{
 			name: "refusal of the hook",
@@ -449,6 +479,17 @@ func TestOIDCRegistrar_fieldsHook(t *testing.T) {
 				return account.Record{Login: "someone"}, nil
 			},
 			want: errRegisterLogin,
+		},
+		{
+			// Unicode folding maps U+212A KELVIN SIGN to k, so a hook that
+			// lowers the address with strings.ToLower builds a login of a
+			// different address. Only the ASCII letters fold.
+			name: "Kelvin sign folded to an ASCII letter",
+			hook: func(_ context.Context, id oidc.Identity) (account.Record, error) {
+				return account.Record{Login: strings.ToLower(id.Email)}, nil
+			},
+			identity: func(i *oidc.Identity) { i.Email = "Kprobe@example.test" },
+			want:     errRegisterLogin,
 		},
 		{
 			name: "invalid login",
@@ -471,7 +512,12 @@ func TestOIDCRegistrar_fieldsHook(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, created, err := g.Resolve(regRequest(t), regIdentity())
+			id := regIdentity()
+			if tt.identity != nil {
+				tt.identity(&id)
+			}
+
+			_, created, err := g.Resolve(regRequest(t), id)
 			if err == nil || created {
 				t.Fatalf("Resolve = created %t, %v, want an error", created, err)
 			}

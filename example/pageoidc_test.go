@@ -126,6 +126,92 @@ func TestMemoryLinks(t *testing.T) {
 	}
 }
 
+// Removing the account removes its links and only its links.
+func TestMemoryLinksDropAccountLinks(t *testing.T) {
+	t.Parallel()
+
+	logins := newRenamedLogins(accounttest.NewMemoryStore(accounttest.MemoryConfig{}))
+	links := newMemoryLinks(logins)
+
+	gone, err := links.Register(t.Context(), account.Record{Login: "gone@example.test"}, linkIssuer, "subject-1")
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	kept, err := links.Register(t.Context(), account.Record{Login: "kept@example.test"}, linkIssuer, "subject-2")
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	if linked, err := links.Link(t.Context(), gone.ID, "https://other.example.test", "subject-1"); err != nil || !linked {
+		t.Fatalf("second link = %t, %v, want true", linked, err)
+	}
+
+	if err := logins.remove(t.Context(), gone.ID); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	for _, issuer := range []string{linkIssuer, "https://other.example.test"} {
+		if _, err := links.AccountOf(t.Context(), issuer, "subject-1"); !errors.Is(err, page.ErrNotFound) {
+			t.Errorf("AccountOf at %s after the removal = %v, want ErrNotFound", issuer, err)
+		}
+	}
+
+	if got, _ := links.Linked(t.Context(), gone.ID); got {
+		t.Error("Linked of the removed account = true")
+	}
+
+	if _, err := links.AccountOf(t.Context(), linkIssuer, "subject-2"); err != nil {
+		t.Errorf("AccountOf of the other account = %v, want it kept (%s)", err, kept.ID)
+	}
+
+	if _, err := links.Register(t.Context(), account.Record{Login: "gone@example.test"}, linkIssuer, "subject-1"); err != nil {
+		t.Errorf("Register of the identity and the login after the removal = %v, want success", err)
+	}
+}
+
+// Two logins that differ only in the case of an ASCII letter are one login.
+func TestRenamedLoginsFoldTheCaseOfASCIILetters(t *testing.T) {
+	t.Parallel()
+
+	logins := newRenamedLogins(accounttest.NewMemoryStore(accounttest.MemoryConfig{}))
+
+	rec, err := logins.Create(t.Context(), account.Record{Login: "Mixed@Example.test"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if _, err := logins.Create(t.Context(), account.Record{Login: "mixed@example.test"}); !errors.Is(err, account.ErrConflict) {
+		t.Errorf("Create of a case variant = %v, want ErrConflict", err)
+	}
+
+	got, err := logins.FindByLogin(t.Context(), "MIXED@example.test")
+	if err != nil || got.ID != rec.ID || got.Login != "Mixed@Example.test" {
+		t.Errorf("FindByLogin of a case variant = %+v, %v, want the account with the login as stored", got, err)
+	}
+
+	if !logins.loginTaken("mixed@EXAMPLE.test") {
+		t.Error("loginTaken of a case variant = false")
+	}
+
+	if _, err := logins.Create(t.Context(), account.Record{Login: "other@example.test"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	// The Kelvin sign is a letter of its own, not the letter k.
+	if _, err := logins.Create(t.Context(), account.Record{Login: "kprobe@example.test"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if logins.loginTaken("Kprobe@example.test") {
+		t.Error("loginTaken of an address with the Kelvin sign = true")
+	}
+
+	if err := logins.setLogin(rec.ID, "Mixed@Example.test", "OTHER@example.test"); !errors.Is(err, page.ErrConflict) {
+		t.Errorf("setLogin to a case variant of a held login = %v, want ErrConflict", err)
+	}
+}
+
 // Of many first sign ins of one identity, exactly one creates an account.
 func TestMemoryLinksRegisterOnceForOneIdentity(t *testing.T) {
 	t.Parallel()
