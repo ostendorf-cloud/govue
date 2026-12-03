@@ -6,7 +6,6 @@ package accounttest
 import (
 	"context"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/ostendorf-cloud/govue/account"
@@ -68,7 +67,7 @@ func (s *MemoryStore) Disable(id string) bool {
 // key is the map key of a login.
 func (s *MemoryStore) key(login string) string {
 	if s.foldCase {
-		return strings.ToLower(login)
+		return account.FoldLogin(login)
 	}
 
 	return login
