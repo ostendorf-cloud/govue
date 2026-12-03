@@ -275,6 +275,11 @@ repeated here.
   a due or claimed account is late for it. A queued account is unknown on every sign in path.
   `RunDeletions` is one shot for the site's CronJob, with no goroutine. `MemoryDeletions` is the
   in memory queue and `page/pagetest` the conformance suite of a site.
+  `OIDCRegistrar.Resolve` is the first sign in through a provider: a linked identity signs in as
+  its account, an unlinked one gets an account only if the site's registration switch allows it
+  and the token carries a verified email (`oidc.Identity.EmailVerified`), and an address an account
+  holds is refused and never linked. The site's `OIDCAccounts` creates account and link in one
+  step, so `account.Store` gains no method.
 - `passkey` holds WebAuthn passkeys next to the password and TOTP login: `Config`, the five
   method `Store`, the single use `ChallengeStore` with a bounded in memory default, and the JSON
   handlers. It imports `account` for `Identity` only and never `session`. Its `StartSession` has

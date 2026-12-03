@@ -814,6 +814,51 @@ The design of the library and the reasoning behind it.
   caller is an HTTP handler, and a bad client secret, a drifted clock and a forged token must not
   be distinguishable from outside.
 
+### Registration through a provider
+
+- A person who signs in through a provider for the first time has no local account. The site
+  decides whether one is created. `page.OIDCRegistrar.Resolve` runs in the sign in callback after
+  `Exchange`, returns the account the identity signs in as, and creates one only when the site
+  allows it. The identity is the pair of issuer and subject, never an email address.
+- An identity that is linked to an account signs in as that account. The registration switch and
+  the email claim are not asked again, so a person who registered while registration was open
+  can sign in after it closed, and a changed address at the provider changes nothing.
+- An identity without an account is checked in this order: the registration switch, the email
+  claim, the site's `Fields` hook, `account.CheckLogin`, then one `Register` call that creates the
+  account and its link together. The switch is a required function, the one the site also uses
+  for the local signup, so both ways in open and close together.
+- The email claim must be present and verified. `oidc.Identity.EmailVerified` is true for the
+  boolean `true` and for the string `"true"`, and false for a missing claim and for anything
+  else. Some providers send the flag as a string. An address that the provider did not verify
+  proves nothing about who holds it, so it never becomes a login.
+- An address that an account holds already is refused with `ErrEmailTaken` and the identity is
+  not linked. Linking by address alone would let anybody who controls a mailbox at some provider
+  take over the account of that address. The person signs in with the account's own login and
+  adds the provider on the account page, where a link is added only by a signed in person.
+- The refusal is one answer for the visitor, whatever the cause: the callback answers a failed
+  sign in and logs the cause. A visitor learns nothing about which addresses have accounts.
+- The account has no password and no second factor, whatever the `Fields` hook returns, so a
+  password login cannot reach it. The hook builds the login, which must be the verified address
+  up to letter case, and is the place for the site's own rules, such as a list of allowed
+  domains.
+- Two first sign ins of one identity may run together. `OIDCAccounts.Register` is one atomic step
+  over a unique login and a unique pair of issuer and subject, so exactly one creates the
+  account. The other gets a conflict, looks the identity up again and signs in as the winner. A
+  conflict with no link behind it is a taken address and stays a refusal. The adapter is the
+  site's: `account.Store` gains no method, because a SQL site writes the account and the link in
+  one transaction, which two separate calls cannot give it.
+- The policy differs per application, and each passes its own function as the switch:
+
+  | Application type | Switch |
+  | --- | --- |
+  | Open registration | allow while the site's registration setting is on, as for the local signup |
+  | Closed unless a setting says otherwise | allow unless the site's setting says closed |
+  | Always open | return nil |
+  | Accounts only by invitation | return an error, and link a provider from the account page |
+
+- A site that wants no account creation at all passes a function that always returns an error.
+  The helper then only signs in identities that a signed in person linked before.
+
 ### Local accounts
 
 - Two applications already carry their own local accounts with a password and TOTP, and more
@@ -1201,7 +1246,8 @@ The design of the library and the reasoning behind it.
   `AUTH_RATE_LIMIT_PER`, a burst of five refilled over a minute by default, because a guess
   costs an Argon2id derivation and the hasher has one slot by default. TOTP confirmation and password
   change are included since both check a password. Signup is mounted only with
-  `ALLOW_SIGNUP=true`. The in memory store is the conformance fake, so every account is gone on a
+  `ALLOW_SIGNUP=true`, and the first sign in through a provider creates an account only with
+  the same setting. The in memory store is the conformance fake, so every account is gone on a
   restart.
 - Three Vue components take a `client` from `createClient` and never assume a cookie.
   `GovueLoginForm` and `GovueSignupForm` post to `/account/login` and `/account/signup` under the
@@ -1233,11 +1279,13 @@ The design of the library and the reasoning behind it.
   request. If ending the old session fails, no new session is started and the login answers an
   opaque 500, so a failure never leaves two live sessions. The code is consumed by then. The
   clearing cookie of `End` is written before the new one, since a browser keeps the last.
-- The ids of local accounts and the subjects of an OIDC login share the namespace of the
-  session's subject, which `EndAll` keys on. A product that runs both prefixes one of them, for
-  example `local:` before the account id, or an OIDC subject could equal a local id and share
-  its sessions. The memory store of `example/` keeps its plain `memory-1` ids, and the example says
-  so in a comment, since it runs no OIDC account next to them.
+- The session's subject is the id of a local account on every sign in path, which `EndAll` keys
+  on. An account created through a provider is a local account with an id of the same kind, so
+  the session of a provider login has the account id as its subject, never the subject of the
+  provider. A product that keeps another kind of id next to them, a table of its own for the
+  provider accounts for example, prefixes one of the two, such as `local:`, or two accounts
+  could share their sessions. The memory store of `example/` keeps its plain ids, since all of
+  its accounts come from one store.
 - Bodies are decoded by Go's `encoding/json` with unknown fields refused. Field names match case
   insensitively, of two equal keys the last wins and invalid UTF-8 becomes U+FFFD. A proxy or a
   WAF that parses JSON differently is out of scope. `AllowSignup` runs before the body is read
