@@ -128,6 +128,126 @@ func TestMiddleware_CollapsesDifferentIdsIntoOneSeries(t *testing.T) {
 	}
 }
 
+// serveMethod runs one request with the given method through the middleware.
+// It sets the method on the request after construction, because the request
+// parser behind httptest.NewRequestWithContext refuses a method with a space
+// or a control character, and the middleware must cope with whatever value
+// reaches it.
+func serveMethod(t *testing.T, h *HTTP, method string) {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/lists/1", nil)
+	req.Method = method
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	h.Middleware(ok).ServeHTTP(httptest.NewRecorder(), req)
+}
+
+func TestMiddleware_KeepsTheStandardMethodsAsTheLabel(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{
+		http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodPatch,
+		http.MethodDelete,
+		http.MethodOptions,
+		http.MethodConnect,
+		http.MethodTrace,
+	} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+
+			h := NewHTTP(prometheus.NewRegistry())
+			serveMethod(t, h, method)
+
+			if got := testutil.ToFloat64(h.requests.WithLabelValues(method, unmatchedRoute, "200")); got != 1 {
+				t.Errorf("requests{method=%s} = %v, want 1", method, got)
+			}
+			if count := testutil.CollectAndCount(h.requests); count != 1 {
+				t.Errorf("%d series, want 1", count)
+			}
+		})
+	}
+}
+
+func TestMiddleware_CountsAnyOtherMethodAsOther(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		method string
+	}{
+		{name: "an extension method", method: "PROPFIND"},
+		{name: "a made up name", method: "BREW"},
+		{name: "a standard name in lower case", method: "get"},
+		{name: "a standard name in mixed case", method: "Post"},
+		{name: "a long value", method: strings.Repeat("X", 4096)},
+		{name: "a value with a space", method: "GET /x"},
+		{name: "a value with a control character", method: "GE\x00T"},
+		{name: "a value with a quote and a newline", method: "\"}\n"},
+		{name: "a non ASCII value", method: "GÄT"},
+		{name: "an empty value", method: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			registry := prometheus.NewRegistry()
+			h := NewHTTP(registry)
+			serveMethod(t, h, tc.method)
+
+			if got := testutil.ToFloat64(h.requests.WithLabelValues(otherMethod, unmatchedRoute, "200")); got != 1 {
+				t.Errorf("requests{method=%s} = %v, want 1", otherMethod, got)
+			}
+			if count := testutil.CollectAndCount(h.requests); count != 1 {
+				t.Errorf("%d series, want 1", count)
+			}
+			if count := testutil.CollectAndCount(h.duration); count != 1 {
+				t.Errorf("%d duration series, want 1", count)
+			}
+
+			body := scrape(t, registry)
+			if !strings.Contains(body, `http_requests_total{method="OTHER",route="unmatched",status="200"} 1`) {
+				t.Errorf("scrape output is missing the OTHER series:\n%s", body)
+			}
+			if !strings.Contains(body, `http_request_duration_seconds_count{method="OTHER",route="unmatched",status="200"} 1`) {
+				t.Errorf("scrape output is missing the OTHER duration series:\n%s", body)
+			}
+		})
+	}
+}
+
+func TestMiddleware_KeepsTheSeriesCountConstantAcrossMethods(t *testing.T) {
+	t.Parallel()
+
+	registry := prometheus.NewRegistry()
+	h := NewHTTP(registry)
+
+	serveMethod(t, h, http.MethodGet)
+	const distinct = 500
+	for i := range distinct {
+		serveMethod(t, h, "METHOD-"+strconv.Itoa(i))
+	}
+
+	// One series for GET and one for every made up method together.
+	if count := testutil.CollectAndCount(h.requests); count != 2 {
+		t.Errorf("%d series after %d different methods, want 2", count, distinct)
+	}
+	if got := testutil.ToFloat64(h.requests.WithLabelValues(otherMethod, unmatchedRoute, "200")); got != distinct {
+		t.Errorf("requests{method=%s} = %v, want %d", otherMethod, got, distinct)
+	}
+
+	// The duration histogram takes the same bounded label set.
+	if count := testutil.CollectAndCount(h.duration); count != 2 {
+		t.Errorf("%d duration series after %d different methods, want 2", count, distinct)
+	}
+	body := scrape(t, registry)
+	want := `http_request_duration_seconds_count{method="OTHER",route="unmatched",status="200"} ` + strconv.Itoa(distinct)
+	if !strings.Contains(body, want) {
+		t.Errorf("scrape output is missing the OTHER duration series:\n%s", body)
+	}
+}
+
 func TestMiddleware_TimesTheRequest(t *testing.T) {
 	t.Parallel()
 

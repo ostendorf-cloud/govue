@@ -6,7 +6,9 @@
 //
 // Every series is labelled by the route pattern, never by the raw path: a
 // path carries ids and tokens, so it would create a new series per request
-// and fill the database with cardinality nobody can query.
+// and fill the database with cardinality nobody can query. The method label
+// is bounded the same way: the nine standard methods keep their name and any
+// other value is counted as OTHER.
 //
 // This package provides only the shared registry and the HTTP
 // instrumentation. An application specific metric is out of scope here and
@@ -26,6 +28,25 @@ import (
 // unmatchedRoute is the label used when a request never matched a mux
 // pattern, so an unregistered path or a probe cannot create a new series.
 const unmatchedRoute = "unmatched"
+
+// otherMethod is the label used for a request method outside the standard
+// set, so the method label takes one of ten values and no more.
+const otherMethod = "OTHER"
+
+// methodLabel is the value of the method label for method: the method itself
+// when it is one of the nine standard HTTP methods, otherMethod for anything
+// else. A method is free text on the wire, so the raw value is not a bounded
+// label.
+func methodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions,
+		http.MethodConnect, http.MethodTrace:
+		return method
+	default:
+		return otherMethod
+	}
+}
 
 // NewRegistry is a registry holding the Go runtime and process collectors,
 // the two every app wants and nothing more.
@@ -103,7 +124,8 @@ func NewHTTP(registry prometheus.Registerer) *HTTP {
 }
 
 // Middleware counts and times what passes through it, labelled by the route
-// pattern matched for the request, never the raw path.
+// pattern matched for the request, never the raw path, and by the request
+// method when it is a standard one, otherwise OTHER.
 //
 // The pattern comes from r.Pattern, which a http.ServeMux sets while
 // matching, before it calls the final handler. It is only populated once
@@ -137,7 +159,7 @@ func (h *HTTP) Middleware(next http.Handler) http.Handler {
 				route = unmatchedRoute
 			}
 			labels := prometheus.Labels{
-				"method": r.Method,
+				"method": methodLabel(r.Method),
 				"route":  route,
 				"status": strconv.Itoa(status),
 			}

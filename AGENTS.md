@@ -340,7 +340,7 @@ task example:build   # compile the example application
   handler marks one message as intended for the caller, the default stays collapse, and it is for
   a 503 a server chooses on purpose, not a general escape hatch.
 - The access log and the metric labels carry the route pattern, never the raw path: a path holds
-  ids and tokens.
+  ids and tokens. The `method` label of `metrics` is one of the nine standard methods or `OTHER`.
 - Tests use no network and no socket. A test that binds a port does not run in the sandbox or in
   CI. The tests of `database` against a real PostgreSQL are the one exception, see Deviations.
 - Errors wrap with `%w` and name the component. A library error that quotes a configuration
