@@ -90,10 +90,17 @@ describe('GovueOidcLink', () => {
       expect(server.requests).toHaveLength(1)
     })
 
-    it('has no button for a linked account', () => {
-      setup({ props: { providers: PROVIDERS, linked: true } })
+    it('keeps the buttons for a linked account, since the server takes a second link', async () => {
+      const user = userEvent.setup()
+      const { server } = setup({ props: { providers: PROVIDERS, linked: true } })
 
-      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.getByText('This account is linked to the provider.')).toBeVisible()
+      expect(screen.getAllByRole('button')).toHaveLength(2)
+
+      await user.click(screen.getByRole('button', { name: 'Sign in with Example Cloud' }))
+
+      await waitFor(() => expect(server.requests).toHaveLength(1))
+      expect(server.requests[0].body).toEqual({ provider: 'example-cloud' })
     })
 
     it('falls back to the single button for an empty list', async () => {
