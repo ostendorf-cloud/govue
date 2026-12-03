@@ -188,12 +188,9 @@ func TestMCP_ProxySetting(t *testing.T) {
 		env := testEnv(t, 1000)
 		env["TRUSTED_PROXIES"] = "0.0.0.0/0"
 		env["MCP_DIRECT"] = ""
-		cfg, err := loadConfig(func(key string) string { return env[key] })
-		if err != nil {
-			t.Fatalf("loadConfig: %v", err)
-		}
-		if _, err := newApp(cfg, nil); err == nil {
-			t.Fatal("newApp accepted a trusted proxy list that covers every address")
+		if _, err := loadConfig(func(key string) string { return env[key] }); err == nil ||
+			!strings.Contains(err.Error(), "TRUSTED_PROXIES") {
+			t.Fatalf("loadConfig error = %v, want a refusal that names TRUSTED_PROXIES", err)
 		}
 	})
 }

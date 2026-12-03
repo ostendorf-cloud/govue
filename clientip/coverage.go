@@ -1,7 +1,7 @@
 // Copyright 2026 Simon Ostendorf
 // SPDX-License-Identifier: Apache-2.0
 
-package mcpauth
+package clientip
 
 import "net/netip"
 
@@ -12,11 +12,15 @@ type bitNode struct {
 	full  bool
 }
 
-// coversFamily reports whether the union of prefixes holds every address of
+// CoversFamily reports whether the union of prefixes holds every address of
 // one family: IPv4 when v4 is true, IPv6 otherwise. A single /0 does, and so do
 // two /1 prefixes that meet. An IPv4-mapped IPv6 prefix belongs to the IPv6
 // family, as it does for netip. Invalid prefixes are skipped.
-func coversFamily(prefixes []netip.Prefix, v4 bool) bool {
+//
+// ParseCIDRs refuses a list for which this is true. A caller that builds the
+// prefixes itself, with no ParseCIDRs, runs the same check through this
+// function.
+func CoversFamily(prefixes []netip.Prefix, v4 bool) bool {
 	root := &bitNode{}
 	for _, p := range prefixes {
 		if !p.IsValid() || p.Addr().Is4() != v4 {

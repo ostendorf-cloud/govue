@@ -172,6 +172,12 @@ The design of the library and the reasoning behind it.
 - The header counts only once the TCP peer itself is a trusted proxy, from the prefixes
   `NewResolver` was built with. With no trusted prefixes, `Resolve` always returns the TCP peer:
   the secure default is to trust nothing, not to trust everything.
+- The trusted list holds the proxies only. A range that also contains other peers lets those peers
+  choose their address. Limit the range to the proxies, and limit who may reach the pod.
+  `ParseCIDRs` refuses a prefix length of 0 and a list whose prefixes together cover every IPv4 or
+  every IPv6 address, names the position of the entry and never shows the value, and has no option
+  to switch the check off. `clientip.CoversFamily` is the one copy of the coverage rule, and
+  `mcpauth.NewAnonymous` uses it for a list that does not come from `ParseCIDRs`.
 - The walk reads `X-Forwarded-For` from the right, where each trusted proxy on the path appended
   the address it received the request from, and stops at the first entry that is not itself a
   trusted proxy. That entry is the client. Entries to its left came from whoever made the

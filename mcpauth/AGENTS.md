@@ -77,7 +77,8 @@ The guard in front of a product's MCP endpoint, extracted from calbridge. Rules 
 - The proxy choice is `TrustedProxies` or `Direct`, exactly one. The guard builds the resolver
   itself, so it can check the list: an empty list, an invalid prefix and a list whose union covers
   a whole address family are refused. A single `/0` does, and so do two `/1` that meet. The check
-  is `coversFamily` in `coverage.go`, a bit trie per family. Never add an accessor to
+  is `clientip.CoversFamily`, a bit trie per family, the one copy of the rule that
+  `clientip.ParseCIDRs` applies too. Never add a second copy here and never add an accessor to
   `clientip.Resolver` for this.
 - `PerClient` and `Global` must be two limiters. One shared limiter mixes the client keys with the
   global key, so `NewAnonymous` refuses the same pointer for both.

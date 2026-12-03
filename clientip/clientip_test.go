@@ -253,6 +253,19 @@ func TestParseCIDRs(t *testing.T) {
 		{name: "a hostname", raw: "proxy.internal", wantErr: true},
 		{name: "a prefix carrying a port", raw: "10.0.0.1:80/8", wantErr: true},
 		{name: "garbage", raw: "???", wantErr: true},
+		{name: "a narrow list of both families", raw: "10.0.0.0/8, 172.16.0.0/12, fd00::/8", want: []string{
+			"10.0.0.0/8", "172.16.0.0/12", "fd00::/8",
+		}},
+		{name: "one half of each family is no coverage", raw: "0.0.0.0/1, 8000::/1", want: []string{"0.0.0.0/1", "8000::/1"}},
+		{name: "a single ipv4 zero prefix", raw: "0.0.0.0/0", wantErr: true},
+		{name: "a single ipv6 zero prefix", raw: "::/0", wantErr: true},
+		{name: "a zero prefix among narrow ones", raw: "10.0.0.0/8, 0.0.0.0/0, fd00::/8", wantErr: true},
+		{name: "an unmasked zero prefix", raw: "10.1.2.3/0", wantErr: true},
+		{name: "two ipv4 halves that meet", raw: "0.0.0.0/1, 128.0.0.0/1", wantErr: true},
+		{name: "two ipv6 halves that meet", raw: "::/1, 8000::/1", wantErr: true},
+		{name: "ipv4 quarters that meet", raw: "192.0.0.0/2, 0.0.0.0/2, 128.0.0.0/2, 64.0.0.0/2", wantErr: true},
+		{name: "ipv4 halves that meet with a prefix between", raw: "0.0.0.0/1, 10.0.0.0/8, 128.0.0.0/1", wantErr: true},
+		{name: "ipv4 quarters with a gap", raw: "0.0.0.0/2, 128.0.0.0/1", want: []string{"0.0.0.0/2", "128.0.0.0/1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -298,6 +311,41 @@ func TestParseCIDRs_errorHidesTheEntry(t *testing.T) {
 			t.Parallel()
 			_, err := clientip.ParseCIDRs(tc.raw)
 			configtexttest.AssertHidden(t, err, "s3cr3tTOKEN", "trusted proxy entry 2")
+		})
+	}
+}
+
+// A list that is too wide is named by the position of the entry that makes it
+// too wide, and the error shows no prefix, address or length.
+func TestParseCIDRs_wideListError(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "a single ipv4 zero prefix", raw: "10.0.0.1,, 10.0.0.0/8, 0.0.0.0/0", want: "trusted proxy entry 3"},
+		{name: "a single ipv6 zero prefix", raw: "::/0", want: "trusted proxy entry 1"},
+		{name: "ipv4 halves", raw: "0.0.0.0/1, 10.0.0.1, 128.0.0.0/1, 192.168.0.0/16", want: "up to entry 3 "},
+		{name: "ipv6 halves", raw: "fd00::1, ::/1, 8000::/1", want: "up to entry 3 "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := clientip.ParseCIDRs(tc.raw)
+			if err == nil {
+				t.Fatalf("ParseCIDRs(%q) returned no error", tc.raw)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error %q does not hold %q", err, tc.want)
+			}
+			for _, leaked := range []string{"0.0.0.0", "128.0.0.0", "::", "8000", "/0", "/1"} {
+				if strings.Contains(err.Error(), leaked) {
+					t.Errorf("error %q holds %q, want the position only", err, leaked)
+				}
+			}
+			configtexttest.AssertHidden(t, err, "10.0.0.1", "clientip:")
 		})
 	}
 }
