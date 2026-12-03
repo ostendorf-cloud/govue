@@ -44,7 +44,9 @@ type Handlers struct {
 	pending        PendingStore
 	mailLimiter    *ratelimit.Limiter
 	mailboxLimiter *ratelimit.Limiter
-	changed        func(ctx context.Context, accountID, newLogin string) error
+	// sendTimeout bounds one mail after the answer, [mail.Limits.SendTimeout].
+	sendTimeout time.Duration
+	changed     func(ctx context.Context, accountID, newLogin string) error
 
 	// The deletion.
 	allowDelete func(r *http.Request, accountID string) error
@@ -116,14 +118,16 @@ func New(cfg Config) (*Handlers, error) {
 		normalize = func(login string) string { return login }
 	}
 
+	limits := cfg.Limits.WithDefaults()
+
 	mailLimiter := cfg.MailLimiter
 	if mailLimiter == nil {
-		mailLimiter = DefaultMailLimiter()
+		mailLimiter = ratelimit.New(limits.ProcessSendsPerHour, mailLimiterPer, 1)
 	}
 
 	mailboxLimiter := cfg.MailboxLimiter
 	if mailboxLimiter == nil {
-		mailboxLimiter = DefaultMailboxLimiter()
+		mailboxLimiter = ratelimit.New(limits.AddressSends, mailLimiterPer, mailboxLimiterKeys)
 	}
 
 	grace := cfg.DeleteGrace
@@ -148,6 +152,7 @@ func New(cfg Config) (*Handlers, error) {
 		pending:        cfg.Pending,
 		mailLimiter:    mailLimiter,
 		mailboxLimiter: mailboxLimiter,
+		sendTimeout:    limits.SendTimeout,
 		changed:        cfg.Changed,
 		password:       cfg.Password,
 		email:          cfg.Pending != nil,

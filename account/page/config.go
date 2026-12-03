@@ -79,13 +79,20 @@ type Config struct {
 	// ConfirmURL is the site's confirm page. The package appends ?token=.
 	ConfirmURL string
 
+	// Limits is the shared set of mail limits. A zero field takes its
+	// default, see [mail.DefaultLimits]. It sets MailLimiter (ProcessSendsPerHour),
+	// MailboxLimiter (AddressSends per hour) and the timeout of one send
+	// (SendTimeout). A value out of range is an error from [New]. The per
+	// client request limit stays in the site's chain.
+	Limits mail.Limits
+
 	// MailLimiter is the global ceiling of the mail change, never refunded.
 	// It counts under one key, so its size is one. Nil: [DefaultMailLimiter],
-	// 50 per hour.
+	// 50 per hour, or Limits.ProcessSendsPerHour.
 	MailLimiter *ratelimit.Limiter
 
 	// MailboxLimiter counts per mailbox key, see [mail.MailboxKey]. Nil:
-	// [DefaultMailboxLimiter], 3 per hour.
+	// [DefaultMailboxLimiter], 3 per hour, or Limits.AddressSends.
 	MailboxLimiter *ratelimit.Limiter
 
 	// Changed runs after a mail change stands. Nil: none.
@@ -232,6 +239,9 @@ func (cfg *Config) validate() []string {
 	}
 	if cfg.Sender != nil {
 		p.require("Config.Sender", "Config.From", cfg.From != "")
+	}
+	if err := cfg.Limits.Validate(); err != nil {
+		p.add("Config.Limits is invalid: " + strings.TrimPrefix(err.Error(), "mail: limits: "))
 	}
 
 	if cfg.Pending != nil {

@@ -6,6 +6,7 @@ package page
 import (
 	"time"
 
+	"github.com/ostendorf-cloud/govue/mail"
 	"github.com/ostendorf-cloud/govue/ratelimit"
 )
 
@@ -22,11 +23,11 @@ const (
 
 	// mailLimiterBurst is the global ceiling of mails of the mail change per
 	// hour. The one key holds it, so the limiter tracks one key.
-	mailLimiterBurst = 50
+	mailLimiterBurst = mail.DefaultProcessSendsPerHour
 
 	// mailboxLimiterBurst is how many mails of the mail change one mailbox
 	// may get per hour.
-	mailboxLimiterBurst = 3
+	mailboxLimiterBurst = mail.DefaultAddressSends
 
 	// mailLimiterPer is the time over which both mail limiters refill.
 	mailLimiterPer = time.Hour

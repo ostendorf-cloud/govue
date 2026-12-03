@@ -15,10 +15,6 @@ import (
 	"github.com/ostendorf-cloud/govue/mail"
 )
 
-// sendTimeout bounds one mail after the answer. The context of the request is
-// detached, so nothing else would end a send to a server that hangs.
-const sendTimeout = 30 * time.Second
-
 // callbackTimeout bounds a site callback that runs inside a request, such as
 // [Config.Changed], whose context is detached from the client hanging up.
 const callbackTimeout = 15 * time.Second
@@ -74,7 +70,9 @@ func (h *Handlers) deliver(ctx context.Context, to string, text func() mail.Mess
 	msg.From = h.from
 	msg.To = []string{to}
 
-	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	// The context of the request is detached, so the timeout is the only
+	// thing that ends a send to a server that hangs.
+	ctx, cancel := context.WithTimeout(ctx, h.sendTimeout)
 	defer cancel()
 
 	var sendErr error
