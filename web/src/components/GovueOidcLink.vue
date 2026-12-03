@@ -138,8 +138,8 @@ async function link(provider?: string): Promise<void> {
 
       <!--
         There is no unlink route, so a linked account with the one provider has
-        nothing to press. With a list the server accepts one more identity per
-        provider, so the buttons stay.
+        nothing to press. With a list the server accepts any identity that no
+        other account holds, so the buttons stay.
       -->
       <div v-if="providers && providers.length > 0" class="flex flex-wrap gap-3">
         <GovueButton
