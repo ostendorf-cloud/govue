@@ -12,6 +12,13 @@
 // TCP peer alone attributes every request to the proxy. This package resolves
 // the address between those two mistakes: the header counts only once the
 // peer is a proxy this application was told to trust.
+//
+// The trusted list holds the proxies only. A range that also contains other
+// peers lets those peers choose their address. Limit the range to the proxies,
+// and limit who may reach the pod. ParseCIDRs refuses a prefix length of 0 and
+// a list that covers a whole address family, and the check cannot be switched
+// off. NewResolver takes the prefixes as given, so a list that does not come
+// from ParseCIDRs is checked with CoversFamily.
 package clientip
 
 import (
@@ -129,13 +136,21 @@ func normalize(addr netip.Addr) netip.Addr {
 // ParseCIDRs is what an application parses the proxy list from, typically
 // read from the environment once at startup.
 //
+// The list holds the proxies and nothing else. ParseCIDRs refuses a prefix
+// length of 0 and a list whose prefixes together cover every IPv4 or every
+// IPv6 address, for example 0.0.0.0/1 with 128.0.0.0/1. A range that wide
+// holds peers that are no proxy, and those peers would choose their own
+// address. There is no option to switch the check off.
+//
 // An error names the position of the wrong entry, counted from 1 over the
-// entries that are not empty, and the expected form. It carries neither the
+// entries that are not empty, and the expected form. For a list that is too
+// wide it names the entry that completes the coverage. It carries neither the
 // entry nor the error of net/netip, which quotes it: a startup error reaches
 // CI and startup logs, and a value pasted into the wrong variable may be a
 // secret. The caller adds the name of the variable.
 func ParseCIDRs(raw string) ([]netip.Prefix, error) {
 	var prefixes []netip.Prefix
+	var positions []int
 	position := 0
 	for _, entry := range strings.Split(raw, ",") {
 		entry = strings.TrimSpace(entry)
@@ -150,7 +165,12 @@ func ParseCIDRs(raw string) ([]netip.Prefix, error) {
 				return nil, fmt.Errorf("clientip: trusted proxy entry %d is not a CIDR prefix such as 10.0.0.0/8 "+
 					"(the value is not shown)", position)
 			}
+			if prefix.Bits() == 0 {
+				return nil, fmt.Errorf("clientip: trusted proxy entry %d has a prefix length of 0 and covers every address, "+
+					"list the proxies only (the value is not shown)", position)
+			}
 			prefixes = append(prefixes, prefix.Masked())
+			positions = append(positions, position)
 			continue
 		}
 
@@ -161,6 +181,25 @@ func ParseCIDRs(raw string) ([]netip.Prefix, error) {
 		}
 		addr = normalize(addr)
 		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+		positions = append(positions, position)
+	}
+
+	// No single prefix is wide enough, but several can add up to a whole family.
+	for _, family := range []struct {
+		v4   bool
+		name string
+	}{{true, "IPv4"}, {false, "IPv6"}} {
+		if !CoversFamily(prefixes, family.v4) {
+			continue
+		}
+		// Name the entry that completes the coverage: the shortest leading part
+		// of the list that already covers the family.
+		completing := len(prefixes)
+		for completing > 1 && CoversFamily(prefixes[:completing-1], family.v4) {
+			completing--
+		}
+		return nil, fmt.Errorf("clientip: the trusted proxies up to entry %d together cover every %s address, "+
+			"list the proxies only (the value is not shown)", positions[completing-1], family.name)
 	}
 	return prefixes, nil
 }
