@@ -302,6 +302,52 @@ func TestExchangeGroupsVariants(t *testing.T) {
 	}
 }
 
+func TestExchangeEmailVerified(t *testing.T) {
+	for name, tc := range map[string]struct {
+		claim any
+		// absent deletes the claim instead of setting it.
+		absent bool
+		want   bool
+	}{
+		"absent":            {absent: true},
+		"true":              {claim: true, want: true},
+		"false":             {claim: false},
+		"string true":       {claim: "true", want: true},
+		"string false":      {claim: "false"},
+		"string yes":        {claim: "yes"},
+		"null":              {claim: nil},
+		"a number":          {claim: 1},
+		"a list":            {claim: []bool{true}},
+		"string upper case": {claim: "TRUE"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newIDP(t)
+			p := provider(t, fake, fixed(testNow), nil)
+			login, err := NewLogin("")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			payload := defaultClaims(testNow, login.Nonce)
+			if !tc.absent {
+				payload["email_verified"] = tc.claim
+			}
+			fake.idToken = sign(t, fake.key, "RS256", fake.kid, payload)
+
+			identity, err := p.Exchange(t.Context(), "the-code", login)
+			if err != nil {
+				t.Fatalf("Exchange: %v", err)
+			}
+			if identity.EmailVerified != tc.want {
+				t.Errorf("EmailVerified = %t, want %t", identity.EmailVerified, tc.want)
+			}
+			if identity.Email != "simon@example.test" {
+				t.Errorf("Email = %q, want the claim whatever its verification", identity.Email)
+			}
+		})
+	}
+}
+
 func TestExchangeWithAnotherGroupsClaim(t *testing.T) {
 	for name, tc := range map[string]struct {
 		configured string

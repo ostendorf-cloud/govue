@@ -273,6 +273,13 @@ type Identity struct {
 	Email    string
 	Groups   []string
 
+	// EmailVerified is the email_verified claim of the token: true only for
+	// the boolean true or the string "true". It says the provider checked
+	// that the person controls Email. A missing claim is false, so an
+	// application that creates or matches an account by address checks this
+	// field first and refuses an address that is not verified.
+	EmailVerified bool
+
 	// IDToken is kept for the logout hint, see [Provider.LogoutURL], and for
 	// nothing else. It is a credential: it does not belong in a log, in a
 	// response body or in anything a browser can read.
