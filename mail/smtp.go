@@ -74,8 +74,21 @@ func (s *SMTP) Send(ctx context.Context, m Message) (err error) {
 		d := &net.Dialer{}
 		dial = d.DialContext
 	}
-	conn, err := dial(ctx, "tcp", addr)
+	// A dial of its own deadline ends before the send deadline, so a dead
+	// host does not use the whole Timeout. The connection outlives this
+	// context, as with net.Dialer.
+	dialCtx, dialCancel := ctx, context.CancelFunc(func() {})
+	if cfg.DialTimeout > 0 {
+		dialCtx, dialCancel = context.WithTimeout(ctx, cfg.DialTimeout)
+	}
+	conn, err := dial(dialCtx, "tcp", addr)
+	dialEnded := dialCtx.Err() != nil && ctx.Err() == nil
+	dialCancel()
 	if err != nil {
+		if dialEnded {
+			// Only the dial deadline ended, so say why the dial stopped.
+			err = fmt.Errorf("%w (%w)", err, context.DeadlineExceeded)
+		}
 		return s.wrap("dial", err)
 	}
 	// Only the context ends the connection: no deadline is set on it, so the
