@@ -3478,13 +3478,39 @@ try {
   no Gmail Help article that was read says so, so no rule is written for it until one is found.
   Providers that fold plus tags or dots too, such as Fastmail, Outlook.com and Proton Mail, are
   not on the list either, until a source for the rule is read. Adding one is a line in
-  `foldedProviders` and a test case.
+  `foldedProviders` and a test case. Until then the per mailbox cap of `Limits.AddressSends` is a
+  per address cap at those providers, and the bound per inbox is `ProcessSendsPerHour`.
 - `MailboxKey` expects an address that `Build` or the caller already validated. Input with no
   local part or no domain comes back in lower case and unfolded, as does a local part that would
   fold to nothing. `optin` counts its send budget per `MailboxKey`, see "Limits" under "Waitlist
   with double opt-in".
-- Stays in the consumer: the recipient, the sender address, the subject and body text, the rate
-  limits, and the privacy text. The package doc lists what a privacy text can quote.
+- `Limits` is the one set of mail limits and timeouts, so `contact`, `optin` and `account/page`
+  stop carrying a number of their own. Six named limits: `AddressSends` (mails per mailbox per
+  counting period, counted per `MailboxKey`), `ProcessSendsPerHour`, `ClientRequests` and
+  `ClientWindow` (the per client budget of a request that starts a mail), `DialTimeout` and
+  `SendTimeout`. The defaults are 3, 50, 5, 10 minutes, 5 seconds and 10 seconds, and each
+  package's own `Default...` constant is an alias of the one in `mail`.
+- A zero field means its default, a value out of range is refused, and `DialTimeout` above
+  `SendTimeout` is refused, because the send deadline would end the dial first. `LoadLimits` reads
+  `MAIL_ADDRESS_SENDS`, `MAIL_PROCESS_SENDS_PER_HOUR`, `MAIL_CLIENT_REQUESTS`,
+  `MAIL_CLIENT_WINDOW`, `MAIL_DIAL_TIMEOUT` and `MAIL_SEND_TIMEOUT`, one variable per limit,
+  returns every problem at once and never quotes a value. `LoadConfig` stays on `SMTP_` and does
+  not read them.
+- Adoption: an app calls `LoadLimits` once, passes the result as `Limits` to each flow's config,
+  and calls `Config.WithLimits` on the SMTP config. `WithLimits` sets `DialTimeout` and `Timeout`
+  from `SendTimeout`, so the transport and the flows share the numbers. An explicit limiter or
+  timeout field of a flow wins over `Limits`, so an app moves one flow at a time. The limits are
+  per process and several replicas multiply them.
+- `Config.DialTimeout` bounds the connect alone, inside the one context of `Config.Timeout`. It
+  ends only the dial: a connection that was made keeps running until the whole deadline. Zero is
+  no bound of its own. `Config.Timeout` keeps its default of 30 seconds, because a transport built
+  without `WithLimits` behaves as before. The flows default to the shorter `SendTimeout`.
+- Behaviour change: the mail change of `account/page` used a fixed 30 second send timeout, and
+  now takes `Limits.SendTimeout`, 10 seconds by default. An app that needs the old value sets
+  `Limits.SendTimeout` to 30 seconds.
+- Stays in the consumer: the recipient, the sender address, the subject and body text, the
+  privacy text, and the limiter of a flow that is not a mail limit (the account budget, the
+  challenge limiter). The package doc lists what a privacy text can quote.
 - Out of scope: attachments, HTML bodies, DKIM signing, a queue and retries.
 
 ### Contact form
