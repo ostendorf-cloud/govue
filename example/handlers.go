@@ -4,6 +4,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/http"
@@ -126,6 +129,22 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// oidcAccountID is the account id of a sign in through a provider. A subject
+// is unique per issuer only, so the id is derived from the pair: with two
+// providers the same subject at two issuers is two accounts. Each part goes
+// into the hash behind its length, so no two pairs can produce one input, and
+// the prefix keeps the id apart from the ids of the local accounts. The hash
+// is stable, so the same pair reaches the same account on every sign in.
+func oidcAccountID(issuer, subject string) string {
+	h := sha256.New()
+	for _, part := range []string{issuer, subject} {
+		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(part))))
+		h.Write([]byte(part))
+	}
+
+	return "oidc-" + base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+}
+
 // loginStart begins an OIDC login: it mints the login state, signs it into
 // the codec's login cookie, which carries it to the callback and expires with
 // the codec's login lifetime, and redirects the browser
@@ -196,12 +215,13 @@ func (a *app) signInCallback(name string) func(http.ResponseWriter, *http.Reques
 
 		// An account that waits for its removal gets no session on this path
 		// either. The answer is the one of a failed exchange.
-		if a.accountStore.queued(identity.Subject) {
+		accountID := oidcAccountID(identity.Issuer, identity.Subject)
+		if a.accountStore.queued(accountID) {
 			return api.Unauthenticated("login could not be completed, please try again")
 		}
 
 		if _, err := a.sessions.Start(r.Context(), w, session.Session{
-			Subject:  identity.Subject,
+			Subject:  accountID,
 			Username: identity.Username,
 			Name:     identity.Name,
 			Email:    identity.Email,

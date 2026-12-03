@@ -278,7 +278,8 @@ type SetHandlerConfig struct {
 
 	// StartSession turns a verified identity into a session, see
 	// [HandlerConfig.StartSession]. [Identity.Issuer] says which provider it
-	// came from.
+	// came from. The session account is keyed on the issuer plus the subject,
+	// never on [Identity.Subject] alone: a subject is unique per issuer only.
 	StartSession func(ctx context.Context, w http.ResponseWriter, r *http.Request, id Identity) error
 
 	// Success, NextParam, NoNext and OnError are the fields of the same name

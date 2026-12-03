@@ -18,13 +18,19 @@ const (
 
 	// EnvRedirectBase is the origin every provider's redirect URL is built
 	// from, with [CallbackPath] of the provider added. A provider's own
-	// OIDC_<NAME>_REDIRECT_URL takes precedence.
+	// OIDC_<NAME>_REDIRECT_URL takes precedence. It is a scheme, a host and
+	// an optional path: a query, a fragment and userinfo are refused. It is
+	// read only with OIDC_PROVIDERS, and a value with the single provider
+	// variables or with no provider is an error.
 	EnvRedirectBase = "OIDC_REDIRECT_BASE_URL"
 
 	// LegacyName is the name of the one provider that the single provider
 	// variables (OIDC_ISSUER and the others) describe.
 	LegacyName = "default"
 )
+
+// errOnlyWithProviders is the cause of a redirect base with no provider list.
+var errOnlyWithProviders = errors.New("it is read only together with " + EnvProviders)
 
 // legacySettings are the variables of the single provider scheme. Any one of
 // them selects it.
@@ -51,12 +57,15 @@ func EnvPrefix(name string) string {
 // OIDC_<NAME>_CLIENT_ID and a client secret in OIDC_<NAME>_CLIENT_SECRET or in
 // the file OIDC_<NAME>_CLIENT_SECRET_FILE, never both. The redirect URL is
 // OIDC_<NAME>_REDIRECT_URL, or OIDC_REDIRECT_BASE_URL plus [CallbackPath]. The
-// optional OIDC_<NAME>_NAME is the text of the button.
+// optional OIDC_<NAME>_NAME is the text of the button. OIDC_REDIRECT_BASE_URL
+// has no query, no fragment and no userinfo.
 //
 // Without OIDC_PROVIDERS, the single provider variables OIDC_ISSUER,
 // OIDC_CLIENT_ID, OIDC_CLIENT_SECRET or OIDC_CLIENT_SECRET_FILE,
 // OIDC_REDIRECT_URL and OIDC_NAME describe one provider called [LegacyName].
-// Both schemes together are refused. With neither set the result is empty and
+// Both schemes together are refused. OIDC_REDIRECT_BASE_URL belongs to the
+// list only: next to the single provider variables, or with no provider at
+// all, a value is an error that names it. With no provider variable set the result is empty and
 // not an error, so the application decides whether it needs a login.
 //
 // Every problem is returned at once, joined, and each one is a [*SetError].
@@ -76,6 +85,8 @@ func LoadConfigs(getenv func(string) string) ([]ProviderConfig, error) {
 		}
 	}
 
+	base := get(EnvRedirectBase)
+
 	switch {
 	case len(listed) > 0 && len(legacy) > 0:
 		var problems []error
@@ -84,20 +95,28 @@ func LoadConfigs(getenv func(string) string) ([]ProviderConfig, error) {
 		}
 		return nil, errors.Join(problems...)
 	case len(listed) == 0 && len(legacy) == 0:
+		if base != "" {
+			// Nothing reads the base, so a value would be silently ignored.
+			return nil, &SetError{Code: CodeInvalid, Variable: EnvRedirectBase, Err: errOnlyWithProviders}
+		}
 		return nil, nil
 	case len(listed) == 0:
 		cfg, problems := loadOne(getenv, LegacyName, "OIDC", 0, "")
+		if base != "" {
+			// The single provider has its own OIDC_REDIRECT_URL, and the base
+			// would be ignored.
+			problems = append(problems, &SetError{Code: CodeConflict, Variable: EnvRedirectBase})
+		}
 		if err := errors.Join(problems...); err != nil {
 			return nil, err
 		}
 		return []ProviderConfig{cfg}, nil
 	}
 
-	base := get(EnvRedirectBase)
 	if base != "" {
 		// Checked here once, so a bad base is one problem and not one per
 		// provider.
-		if err := checkEndpoint("redirect base url", base); err != nil {
+		if err := checkOrigin("redirect base url", base); err != nil {
 			return nil, &SetError{Code: CodeInvalid, Variable: EnvRedirectBase, Err: err}
 		}
 		base = strings.TrimRight(base, "/")

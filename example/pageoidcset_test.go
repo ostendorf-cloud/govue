@@ -4,7 +4,13 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ostendorf-cloud/govue/logging"
+	"github.com/ostendorf-cloud/govue/session"
 )
 
 const (
@@ -84,6 +91,17 @@ func setEnv(t *testing.T) map[string]string {
 func newSetApp(t *testing.T) (*app, *testClock, *atomic.Int32) {
 	t.Helper()
 
+	tokens := &atomic.Int32{}
+	a, clock := newSetAppOver(t, hostDiscovery{tokenCalls: tokens})
+
+	return a, clock, tokens
+}
+
+// newSetAppOver is an app with the two providers of setEnv, talking to the
+// providers through the given transport.
+func newSetAppOver(t *testing.T, transport http.RoundTripper) (*app, *testClock) {
+	t.Helper()
+
 	env := setEnv(t)
 	cfg, err := loadConfig(func(key string) string { return env[key] })
 	if err != nil {
@@ -93,15 +111,225 @@ func newSetApp(t *testing.T) (*app, *testClock, *atomic.Int32) {
 	clock := &testClock{now: time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)}
 	cfg.now = clock.Now
 
-	tokens := &atomic.Int32{}
-	cfg.oidcHTTP = &http.Client{Transport: hostDiscovery{tokenCalls: tokens}}
+	cfg.oidcHTTP = &http.Client{Transport: transport}
 
 	a, err := newApp(cfg, logging.New(&strings.Builder{}, cfg.logLevel))
 	if err != nil {
 		t.Fatalf("newApp: %v", err)
 	}
 
-	return a, clock, tokens
+	return a, clock
+}
+
+// signingProviders is the two identity providers of the sign in test, with a
+// token endpoint that answers. Both sign their ID tokens with one test key.
+// The code a test sends carries the nonce of the login and the subject the
+// token vouches for, as "<nonce>|<subject>", so no state is shared with the
+// test.
+type signingProviders struct {
+	key *ecdsa.PrivateKey
+	// clients is the client id each host is configured with.
+	clients map[string]string
+}
+
+const signingKeyID = "example-key"
+
+func newSigningProviders(t *testing.T) signingProviders {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+
+	return signingProviders{
+		key: key,
+		clients: map[string]string{
+			"keycloak.example.test": "example-keycloak-client",
+			"cloud.example.test":    "example-cloud-client",
+		},
+	}
+}
+
+func (s signingProviders) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	issuer := "https://" + r.URL.Host
+	rec.Header().Set("Content-Type", "application/json")
+
+	switch r.URL.Path {
+	case "/.well-known/openid-configuration":
+		_ = json.NewEncoder(rec).Encode(map[string]string{
+			"issuer":                 issuer,
+			"authorization_endpoint": issuer + "/authorize",
+			"token_endpoint":         issuer + "/token",
+			"jwks_uri":               issuer + "/certs",
+		})
+	case "/certs":
+		point, err := s.key.PublicKey.Bytes()
+		if err != nil {
+			return nil, err
+		}
+		size := (len(point) - 1) / 2
+		_ = json.NewEncoder(rec).Encode(map[string]any{"keys": []map[string]string{{
+			"kid": signingKeyID, "kty": "EC", "use": "sig", "crv": "P-256",
+			"x": base64.RawURLEncoding.EncodeToString(point[1 : 1+size]),
+			"y": base64.RawURLEncoding.EncodeToString(point[1+size:]),
+		}}})
+	case "/token":
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		form, err := url.ParseQuery(string(raw))
+		if err != nil {
+			return nil, err
+		}
+		nonce, subject, _ := strings.Cut(form.Get("code"), "|")
+		token, err := s.idToken(issuer, s.clients[r.URL.Host], nonce, subject)
+		if err != nil {
+			return nil, err
+		}
+		_ = json.NewEncoder(rec).Encode(map[string]string{"id_token": token})
+	default:
+		rec.WriteHeader(http.StatusNotFound)
+	}
+
+	resp := rec.Result()
+	resp.Request = r
+
+	return resp, nil
+}
+
+// idToken signs an ES256 ID token that passes every check of the provider.
+func (s signingProviders) idToken(issuer, client, nonce, subject string) (string, error) {
+	now := time.Now()
+	encode := func(v any) (string, error) {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return "", err
+		}
+
+		return base64.RawURLEncoding.EncodeToString(raw), nil
+	}
+
+	header, err := encode(map[string]string{"alg": "ES256", "typ": "JWT", "kid": signingKeyID})
+	if err != nil {
+		return "", err
+	}
+	payload, err := encode(map[string]any{
+		"iss": issuer, "sub": subject, "aud": client, "azp": client, "nonce": nonce,
+		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
+		"preferred_username": "example-user",
+	})
+	if err != nil {
+		return "", err
+	}
+
+	signing := header + "." + payload
+	digest := sha256.Sum256([]byte(signing))
+	r, sv, err := ecdsa.Sign(rand.Reader, s.key, digest[:])
+	if err != nil {
+		return "", err
+	}
+	signature := make([]byte, 64)
+	r.FillBytes(signature[:32])
+	sv.FillBytes(signature[32:])
+
+	return signing + "." + base64.RawURLEncoding.EncodeToString(signature), nil
+}
+
+// signInAt runs a whole sign in at the provider called name, for the account
+// the provider calls subject, and returns the session it started.
+func signInAt(t *testing.T, a *app, name, subject string) session.Session {
+	t.Helper()
+
+	start := browserCall(t, a, http.MethodGet, "/login/"+name, "")
+	login := loginCookieOf(a, start)
+	if start.Code != http.StatusFound || login == nil {
+		t.Fatalf("login at %s = %d, want 302 with a login cookie", name, start.Code)
+	}
+	u, err := url.Parse(start.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("location: %v", err)
+	}
+
+	code := u.Query().Get("nonce") + "|" + subject
+	w := browserCall(t, a, http.MethodGet,
+		"/login/"+name+"/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(u.Query().Get("state")), "", login)
+	cookie := sessionCookie(a, w)
+	if w.Code != http.StatusFound || cookie == nil {
+		t.Fatalf("callback at %s = %d %s, want 302 with a session", name, w.Code, w.Body.String())
+	}
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	r.AddCookie(cookie)
+	s, ok, err := a.sessions.Read(t.Context(), r)
+	if err != nil || !ok {
+		t.Fatalf("read session: %v, found %t", err, ok)
+	}
+
+	return s
+}
+
+// A subject is unique per issuer only. The same subject at the two providers
+// is two accounts, and each provider keeps reaching its own.
+func TestSignInKeysTheAccountOnIssuerAndSubject(t *testing.T) {
+	t.Parallel()
+	a, _ := newSetAppOver(t, newSigningProviders(t))
+
+	const shared = "same-subject"
+
+	keycloak := signInAt(t, a, "keycloak", shared)
+	cloud := signInAt(t, a, "example-cloud", shared)
+
+	if keycloak.Subject == "" || cloud.Subject == "" {
+		t.Fatalf("subjects = %q and %q, want both set", keycloak.Subject, cloud.Subject)
+	}
+	if keycloak.Subject == cloud.Subject {
+		t.Fatalf("the same subject at two issuers reached one account %q", keycloak.Subject)
+	}
+
+	if again := signInAt(t, a, "keycloak", shared); again.Subject != keycloak.Subject {
+		t.Errorf("a second sign in at keycloak reached %q, want %q", again.Subject, keycloak.Subject)
+	}
+
+	// What the first account holds stays out of reach of the second.
+	a.notes.add(keycloak.Subject, "private")
+	if n := len(a.notes.list(cloud.Subject)); n != 0 {
+		t.Errorf("the account at the other provider holds %d notes, want 0", n)
+	}
+	if n := len(a.notes.list(keycloak.Subject)); n != 1 {
+		t.Errorf("the account holds %d notes, want 1", n)
+	}
+}
+
+func TestOIDCAccountID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name              string
+		issuerA, subjectA string
+		issuerB, subjectB string
+		same              bool
+	}{
+		{name: "the same pair", issuerA: "https://a.example.test", subjectA: "s", issuerB: "https://a.example.test", subjectB: "s", same: true},
+		{name: "another issuer", issuerA: "https://a.example.test", subjectA: "s", issuerB: "https://b.example.test", subjectB: "s"},
+		{name: "another subject", issuerA: "https://a.example.test", subjectA: "s", issuerB: "https://a.example.test", subjectB: "t"},
+		{name: "a moved boundary", issuerA: "ab", subjectA: "c", issuerB: "a", subjectB: "bc"},
+		{name: "a swapped pair", issuerA: "a", subjectA: "b", issuerB: "b", subjectB: "a"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			a := oidcAccountID(tc.issuerA, tc.subjectA)
+			b := oidcAccountID(tc.issuerB, tc.subjectB)
+			if (a == b) != tc.same {
+				t.Errorf("ids %q and %q, same = %t, want %t", a, b, a == b, tc.same)
+			}
+		})
+	}
 }
 
 func TestLoadConfigReadsSeveralProviders(t *testing.T) {

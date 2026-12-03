@@ -239,6 +239,24 @@ func TestLoadConfigsRefusesWhatIsWrong(t *testing.T) {
 			[]SetCode{CodeInvalid},
 			[]string{EnvRedirectBase},
 		},
+		{
+			"a redirect base with a query",
+			func(e env) { e["OIDC_REDIRECT_BASE_URL"] = "https://catalogue.example.test/?next=sentinel" },
+			[]SetCode{CodeInvalid},
+			[]string{EnvRedirectBase},
+		},
+		{
+			"a redirect base with a fragment",
+			func(e env) { e["OIDC_REDIRECT_BASE_URL"] = "https://catalogue.example.test/#fragment-sentinel" },
+			[]SetCode{CodeInvalid},
+			[]string{EnvRedirectBase},
+		},
+		{
+			"a redirect base with userinfo",
+			func(e env) { e["OIDC_REDIRECT_BASE_URL"] = "https://user:base-secret-sentinel@catalogue.example.test" },
+			[]SetCode{CodeInvalid},
+			[]string{EnvRedirectBase},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -267,7 +285,8 @@ func TestLoadConfigsRefusesWhatIsWrong(t *testing.T) {
 			// No value of the environment is in the error text.
 			for _, value := range []string{
 				"keycloak-secret-sentinel", "cloud-secret-sentinel", "legacy-secret-sentinel",
-				"file-secret-sentinel", "Bad_Name-sentinel", secretFile, emptyFile, missingFile,
+				"file-secret-sentinel", "Bad_Name-sentinel", "base-secret-sentinel", "fragment-sentinel",
+				"next=sentinel", secretFile, emptyFile, missingFile,
 				filepath.Dir(missingFile), "catalogue.example.test", "id.example.test",
 			} {
 				if strings.Contains(err.Error(), value) {
@@ -368,6 +387,61 @@ func TestLoadConfigsRefusesAPartialSingleProvider(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("variables = %v, want %v", got, want)
+	}
+}
+
+// The base is read for a list of providers only. A value anywhere else would
+// be ignored without a word, so it is an error that names the variable.
+func TestLoadConfigsRefusesARedirectBaseWithoutAList(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		env  env
+		want []SetCode
+	}{
+		{
+			name: "next to the single provider variables",
+			env: env{
+				"OIDC_ISSUER":        "https://id.example.test/realms/apps",
+				"OIDC_CLIENT_ID":     "catalogue",
+				"OIDC_CLIENT_SECRET": "legacy-secret-sentinel",
+				"OIDC_REDIRECT_URL":  "https://catalogue.example.test/login/callback",
+
+				"OIDC_REDIRECT_BASE_URL": "https://catalogue.example.test",
+			},
+			want: []SetCode{CodeConflict},
+		},
+		{
+			name: "with no provider at all",
+			env:  env{"OIDC_REDIRECT_BASE_URL": "https://catalogue.example.test"},
+			want: []SetCode{CodeInvalid},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			configs, err := LoadConfigs(tc.env.get)
+			if err == nil {
+				t.Fatal("a redirect base without a list was accepted")
+			}
+			if configs != nil {
+				t.Error("configs came back with the error")
+			}
+			if got := setCodes(err); !slices.Equal(got, tc.want) {
+				t.Errorf("codes = %v, want %v (error: %v)", got, tc.want, err)
+			}
+			found := setErrors(err)
+			if len(found) != 1 || found[0].Variable != EnvRedirectBase {
+				t.Errorf("errors = %v, want one that names %s", found, EnvRedirectBase)
+			}
+			for _, value := range []string{"catalogue.example.test", "legacy-secret-sentinel", "id.example.test"} {
+				if strings.Contains(err.Error(), value) {
+					t.Errorf("the error holds a value of the environment (%q): %v", value, err)
+				}
+			}
+		})
 	}
 }
 

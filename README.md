@@ -744,8 +744,16 @@ its own variables. A dash in the name is an underscore in the variable.
   `OIDCLinkSetHandlers().Callback(name)`.
 - A login cookie in flight during the upgrade has no provider name and is refused by a named
   callback. The visitor starts the login again.
-- `example/` runs with `OIDC_PROVIDERS` set. Its routes are `/login/<name>`. The provider named
-  `default` keeps `/login` and `/login/callback` too.
+- With more than one provider a subject is unique per issuer only. Key the session and the
+  account on `Identity.Issuer` plus `Identity.Subject`, as a derived id that no two pairs can
+  share, such as a hash over both parts each behind its length. Never use `Subject` alone and
+  never a plain concatenation. `example/` does this in its sign in callback.
+- `OIDC_REDIRECT_BASE_URL` is a scheme, a host and an optional path. A query, a fragment and
+  userinfo are refused. It is read only with `OIDC_PROVIDERS`: next to the single provider
+  variables, or with no provider at all, a value is a startup error that names the variable.
+- `example/` reads either scheme. Its tests of several providers set `OIDC_PROVIDERS`, and
+  its other tests use the single provider variables. Its routes are `/login/<name>`. The
+  provider named `default` keeps `/login` and `/login/callback` too.
 
 #### Account deletion on the server
 

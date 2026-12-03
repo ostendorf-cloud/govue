@@ -86,6 +86,11 @@
 // config that [New] refuses are all startup errors, and none of them quotes a
 // value. [ProviderConfig.Label] is the text of the button.
 //
+// With a set the session is keyed on [Identity.Issuer] plus [Identity.Subject],
+// not on the subject alone, because a subject is unique per issuer only. Derive
+// one stable id from the pair, with each part behind its length so that no two
+// pairs share an input.
+//
 // Every login carries the name of its provider in [Login.Provider], signed
 // into the login cookie. The callback of a provider refuses a login that
 // another provider started, before it looks at the state or asks for a token,
@@ -255,9 +260,13 @@ type Identity struct {
 	// application with several providers keys its links on the pair.
 	Issuer string
 
-	// Subject is the provider's stable id for the account. It is what a
-	// session is keyed on, never the email or the username, both of which can
-	// be reassigned to somebody else.
+	// Subject is the provider's stable id for the account. With one provider a
+	// session is keyed on it. Once more than one provider is configured a
+	// subject is unique per issuer only, so a session and an account are keyed
+	// on [Identity.Issuer] plus Subject, as a derived id that no two pairs can
+	// share, never on Subject alone and never on a plain concatenation. The
+	// email and the username are never a key, both can be reassigned to
+	// somebody else.
 	Subject  string
 	Username string
 	Name     string
@@ -479,20 +488,25 @@ func checkEndpoint(name, raw string) error {
 // scheme, a host and a path. Userinfo, a query and a fragment are refused,
 // because the issuer is appended to, compared and logged, and a credential
 // in it would reach every one of those. The value is never shown.
-func checkIssuer(raw string) error {
-	if err := checkEndpoint("issuer", raw); err != nil {
+func checkIssuer(raw string) error { return checkOrigin("issuer", raw) }
+
+// checkOrigin is checkEndpoint plus the shape of a URL that is appended to: a
+// scheme, a host and a path. Userinfo, a query and a fragment are refused. The
+// name is the one the errors use, and the value is never shown.
+func checkOrigin(name, raw string) error {
+	if err := checkEndpoint(name, raw); err != nil {
 		return err
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		// checkEndpoint parsed it already.
-		return errors.New("issuer is not a URL (the value is not shown)")
+		return fmt.Errorf("%s is not a URL (the value is not shown)", name)
 	}
 	switch {
 	case u.User != nil:
-		return errors.New("issuer has userinfo, want a URL with no user name or password (the value is not shown)")
+		return fmt.Errorf("%s has userinfo, want a URL with no user name or password (the value is not shown)", name)
 	case strings.ContainsAny(raw, "?#"):
-		return errors.New("issuer has a query or a fragment, want scheme, host and path only (the value is not shown)")
+		return fmt.Errorf("%s has a query or a fragment, want scheme, host and path only (the value is not shown)", name)
 	}
 	return nil
 }
