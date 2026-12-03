@@ -64,6 +64,69 @@
 // [LoginStore] is still an interface and still keeps this package free of a
 // session import. A *session.Codec satisfies it with no adapter, which is why
 // the wiring is that short.
+//
+// # Several providers
+//
+// A site that offers more than one identity provider builds a [Set] with
+// [NewSet] and mounts one login route and one callback route per name, see
+// [LoginPath] and [CallbackPath]: /login/<name> and /login/<name>/callback.
+// [NewSetHandlers] builds the [Handlers] of every provider, and
+// [SetHandlers.Login] and [SetHandlers.Callback] take the name:
+//
+//	set, err := oidc.NewSet(keycloak, exampleCloud)
+//	handlers, err := oidc.NewSetHandlers(set, oidc.SetHandlerConfig{Logins: codec, StartSession: start})
+//	for _, name := range set.Names() {
+//		mux.Handle("GET "+oidc.LoginPath(name), handlers.Login(name))
+//		mux.Handle("GET "+oidc.CallbackPath(name), handlers.Callback(name))
+//	}
+//
+// A name starts with a lower case letter, then holds lower case letters,
+// digits and single dashes, at most 32 bytes (see [ValidName]). The name
+// "callback" is reserved. A duplicate name, a bad name and a
+// config that [New] refuses are all startup errors, and none of them quotes a
+// value. [ProviderConfig.Label] is the text of the button.
+//
+// Every login carries the name of its provider in [Login.Provider], signed
+// into the login cookie. The callback of a provider refuses a login that
+// another provider started, before it looks at the state or asks for a token,
+// and a handler built without a name (a single provider site) refuses a login
+// that carries one. The state, the nonce and the verifier stay one value per
+// login, so a callback of provider A never completes with the state of
+// provider B. A login cookie that was in flight across the upgrade has no
+// name and is refused by a named handler: that user starts the login again.
+// [Identity.Issuer] is the canonical issuer of the provider that verified the
+// token, which the account link needs to tell two providers apart.
+//
+// # Providers from the environment
+//
+// [LoadConfigs] and [LoadSet] read the providers from the environment, because
+// the environment cannot be enumerated. OIDC_PROVIDERS lists the names, comma
+// separated, and each name reads its own variables with the prefix of
+// [EnvPrefix], the name in upper case with dashes written as underscores:
+//
+//	OIDC_PROVIDERS=keycloak,example-cloud
+//	OIDC_REDIRECT_BASE_URL=https://app.example.test
+//	OIDC_KEYCLOAK_ISSUER=https://keycloak.example.test/realms/example
+//	OIDC_KEYCLOAK_CLIENT_ID=example-client
+//	OIDC_KEYCLOAK_CLIENT_SECRET_FILE=/run/secrets/keycloak-client-secret
+//	OIDC_KEYCLOAK_NAME=Sign in with Keycloak
+//	OIDC_EXAMPLE_CLOUD_ISSUER=https://cloud.example.test
+//	OIDC_EXAMPLE_CLOUD_CLIENT_ID=example-client
+//	OIDC_EXAMPLE_CLOUD_CLIENT_SECRET=example-secret
+//
+// The issuer, the client id, the redirect URL and one of the client secret and
+// the client secret file are required for each provider. Both secret forms
+// together are an error. The redirect URL is OIDC_<NAME>_REDIRECT_URL, or
+// OIDC_REDIRECT_BASE_URL plus [CallbackPath] of the name. OIDC_<NAME>_NAME is
+// the button text and defaults to the name.
+//
+// A provider with a missing required variable is refused at startup, and the
+// error names every problem at once and holds no value of the environment.
+// The single provider variables of earlier releases (OIDC_ISSUER,
+// OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_CLIENT_SECRET_FILE,
+// OIDC_REDIRECT_URL) keep working: they describe one provider called
+// [LegacyName], and a site that mounts its old routes for it changes nothing
+// else. Both schemes together are refused.
 package oidc
 
 import (
@@ -186,6 +249,12 @@ type Config struct {
 // Identity is who logged in, taken from an ID token whose signature and claims
 // have been verified.
 type Identity struct {
+	// Issuer is the canonical issuer URL of the provider that vouched for the
+	// account, the one configured, never a value the token claims. Together with
+	// Subject it is the identity: a subject is unique per issuer only. An
+	// application with several providers keys its links on the pair.
+	Issuer string
+
 	// Subject is the provider's stable id for the account. It is what a
 	// session is keyed on, never the email or the username, both of which can
 	// be reassigned to somebody else.
@@ -245,6 +314,14 @@ type Login struct {
 	// never from this cookie. This package only carries it. [NewLogin] leaves
 	// it false.
 	Link bool `json:"lk,omitempty"`
+
+	// Provider is the name of the provider in a [Set] that started the login,
+	// empty for a login of a single provider handler. It binds the login to one
+	// provider: a callback of provider A refuses the login of provider B even
+	// though both are signed by the same key and carry a valid state. A cookie
+	// written before the field existed has none and reads as a login of a
+	// handler without a name. [NewLogin] leaves it empty.
+	Provider string `json:"pv,omitempty"`
 }
 
 // NewLogin generates the state, the nonce and the PKCE verifier, each from 32

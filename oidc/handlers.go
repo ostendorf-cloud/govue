@@ -45,6 +45,14 @@ type HandlerConfig struct {
 	// Required.
 	Provider *Provider
 
+	// Name is the name of the provider in a [Set]. It is written into the login
+	// ([Login.Provider]) and the callback refuses a login that carries another
+	// name, so the login of one provider cannot be finished at the callback of
+	// another. Empty is a handler of a single provider: it writes no name and
+	// refuses a login that has one. A name must pass [ValidName]. [NewSetHandlers]
+	// sets it, an application with one provider leaves it empty.
+	Name string
+
 	// Logins keeps the login in flight. Required.
 	Logins LoginStore
 
@@ -92,6 +100,7 @@ type HandlerConfig struct {
 // handlers.
 type Handlers struct {
 	provider  *Provider
+	name      string
 	logins    LoginStore
 	start     func(ctx context.Context, w http.ResponseWriter, r *http.Request, id Identity) error
 	success   string
@@ -114,12 +123,16 @@ func NewHandlers(cfg HandlerConfig) (*Handlers, error) {
 	if cfg.StartSession == nil {
 		problems = append(problems, errors.New("start session is required"))
 	}
+	if cfg.Name != "" && !ValidName(cfg.Name) {
+		problems = append(problems, errors.New("name is not a valid provider name (the value is not shown)"))
+	}
 	if err := errors.Join(problems...); err != nil {
 		return nil, fmt.Errorf("oidc handlers: %w", err)
 	}
 
 	h := &Handlers{
 		provider:  cfg.Provider,
+		name:      cfg.Name,
 		logins:    cfg.Logins,
 		start:     cfg.StartSession,
 		success:   cfg.Success,
@@ -163,6 +176,7 @@ func (h *Handlers) Login() http.Handler {
 			h.refuse(w, r, ErrProvider, "the login state could not be generated", err)
 			return
 		}
+		login.Provider = h.name
 		if err := h.logins.SetLoginCookie(w, login); err != nil {
 			h.refuse(w, r, ErrProvider, "the login could not be stored", err)
 			return
@@ -206,6 +220,15 @@ func (h *Handlers) Callback() http.Handler {
 		var login Login
 		if err := h.logins.ReadLoginCookie(w, r, &login); err != nil {
 			h.refuse(w, r, ErrLogin, "the login cookie is missing or does not verify", err)
+			return
+		}
+
+		// The login is signed, so its provider name is the one this browser's
+		// login started with. A login of another provider is not finished here,
+		// whatever its state says: the codes, nonces and keys of two providers
+		// must never meet.
+		if login.Provider != h.name {
+			h.refuse(w, r, ErrLogin, "the login belongs to another provider", errLoginProvider)
 			return
 		}
 

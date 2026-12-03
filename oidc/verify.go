@@ -203,6 +203,7 @@ func (p *Provider) checkClaims(c idClaims, groups []string, raw, nonce string) (
 	}
 
 	return Identity{
+		Issuer:    p.issuer,
 		Subject:   c.Subject,
 		Username:  c.Username,
 		Name:      c.Name,
