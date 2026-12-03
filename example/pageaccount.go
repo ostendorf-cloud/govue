@@ -183,12 +183,19 @@ func (s *renamedLogins) loginTaken(login string) bool {
 // setLogin changes the login of one account if it still holds oldLogin and
 // nobody holds newLogin.
 func (s *renamedLogins) setLogin(id, oldLogin, newLogin string) error {
+	// A queued account keeps its login: the revoke needs it, and the job
+	// removes it. The queue is asked before mu is taken. DeleteAccount holds the
+	// lock of the queue while it calls remove, which takes mu, so mu must never
+	// be held while the queue is asked. Queueing does not take mu either, so the
+	// answer is no staler here than under it.
+	if s.queued(id) {
+		return page.ErrConflict
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// A queued account keeps its login: the revoke needs it, and the job
-	// removes it.
-	if s.login[id] != oldLogin || s.queued(id) {
+	if s.login[id] != oldLogin {
 		return page.ErrConflict
 	}
 	if _, taken := s.byLogin[account.FoldLogin(newLogin)]; taken {
