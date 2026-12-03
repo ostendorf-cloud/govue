@@ -87,10 +87,7 @@ async function link(provider?: string): Promise<void> {
   requestId.value = ''
   outcome.value = undefined
   try {
-    const answer = await props.client.post<OidcLinkResult>(
-      props.path,
-      provider ? { provider } : {},
-    )
+    const answer = await props.client.post<OidcLinkResult>(props.path, provider ? { provider } : {})
     const target = providerUrl(answer?.redirect)
     if (!target) {
       problem.value = t('govue.account.error.generic')
