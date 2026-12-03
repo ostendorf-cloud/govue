@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/ostendorf-cloud/govue/api"
 	"github.com/ostendorf-cloud/govue/mail"
 	"github.com/ostendorf-cloud/govue/middleware"
+	"github.com/ostendorf-cloud/govue/oidc"
 )
 
 // errQueuedAccount is what a sign in of an account with a queued deletion
@@ -141,6 +143,17 @@ func (s *renamedLogins) FindByLogin(ctx context.Context, login string) (account.
 	return rec, nil
 }
 
+// loginOf returns the current login of an account, and false for an account
+// that does not exist or was given up.
+func (s *renamedLogins) loginOf(id string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	login, ok := s.login[id]
+
+	return login, ok
+}
+
 // loginTaken reports whether any account holds the login, the caller's own
 // included.
 func (s *renamedLogins) loginTaken(login string) bool {
@@ -256,6 +269,22 @@ func (a *app) deleteAccountData(ctx context.Context, accountID string) error {
 	return a.sessions.EndAll(ctx, accountID)
 }
 
+// errRegistrationClosed is what the registration switch answers while the
+// application keeps its registration closed.
+var errRegistrationClosed = errors.New("example: registration is closed")
+
+// allowRegistration is the registration switch of the example: the local signup
+// and the first sign in through a provider both follow ALLOW_SIGNUP. An
+// application with another policy writes its own function here, for example one
+// that reads a setting of the site, and passes the same one to both.
+func (a *app) allowRegistration(*http.Request) error {
+	if a.cfg.allowSignup {
+		return nil
+	}
+
+	return errRegistrationClosed
+}
+
 // buildAccountPage wires the account page over the same service as the account
 // handlers. It takes the one limiter value that ChangePassword was built with,
 // so a wrong password on the password route or on the mail change spends the
@@ -263,7 +292,24 @@ func (a *app) deleteAccountData(ctx context.Context, accountID string) error {
 func (a *app) buildAccountPage(service *account.Service, logins *renamedLogins) error {
 	a.pageSender = &fakeSender{}
 	a.pagePending = page.NewMemoryStore(0)
-	a.pageLinks = newMemoryLinks()
+	a.pageLinks = newMemoryLinks(logins)
+
+	// The first sign in through a provider creates a local account when the
+	// site allows it. The switch is the one of the local signup, so both ways
+	// in open and close together, and the account is the address the provider
+	// verified, in lower case. An identity whose address an account holds is
+	// refused and never linked.
+	registrar, err := page.NewOIDCRegistrar(page.OIDCRegistrarConfig{
+		Accounts:          a.pageLinks,
+		AllowRegistration: a.allowRegistration,
+		Fields: func(_ context.Context, id oidc.Identity) (account.Record, error) {
+			return account.Record{Login: strings.ToLower(id.Email)}, nil
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("example: registration through a provider: %w", err)
+	}
+	a.registrar = registrar
 
 	handlers, err := page.New(page.Config{
 		Accounts:        service,

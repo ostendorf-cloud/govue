@@ -5,9 +5,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 
+	"github.com/ostendorf-cloud/govue/account"
+	"github.com/ostendorf-cloud/govue/account/page"
 	"github.com/ostendorf-cloud/govue/api"
 	"github.com/ostendorf-cloud/govue/oidc"
 )
@@ -39,18 +42,69 @@ func (a *app) mountLogins(mux *http.ServeMux, route func(http.Handler) http.Hand
 // memoryLinks is the linked identities of this example, in memory. A site keeps
 // them in its own table with a unique key over the issuer and the subject, so
 // that two accounts cannot hold one identity even in a race.
+//
+// It is also the [page.OIDCAccounts] of the registration. Register holds the
+// lock of the links while the account is created, so the account and its link
+// appear together, and of two first sign ins of one identity exactly one
+// creates an account. The lock order is the links first, then the logins. A
+// site does this in one transaction over its accounts table and a link table
+// with a unique key over the issuer and the subject.
 type memoryLinks struct {
+	logins *renamedLogins
+
 	mu       sync.Mutex
 	owner    map[identity]string
 	accounts map[string]bool
 }
 
+var _ page.OIDCAccounts = (*memoryLinks)(nil)
+
 // identity is what the provider vouches for: the pair of issuer and subject.
 // A mail address is never part of it.
 type identity struct{ issuer, subject string }
 
-func newMemoryLinks() *memoryLinks {
-	return &memoryLinks{owner: map[identity]string{}, accounts: map[string]bool{}}
+func newMemoryLinks(logins *renamedLogins) *memoryLinks {
+	return &memoryLinks{logins: logins, owner: map[identity]string{}, accounts: map[string]bool{}}
+}
+
+// AccountOf returns the account that holds the identity. An account that waits
+// for its removal is unknown, like on every other sign in path.
+func (m *memoryLinks) AccountOf(_ context.Context, issuer, subject string) (account.Identity, error) {
+	m.mu.Lock()
+	id, ok := m.owner[identity{issuer: issuer, subject: subject}]
+	m.mu.Unlock()
+
+	if !ok || m.logins.queued(id) {
+		return account.Identity{}, page.ErrNotFound
+	}
+
+	login, ok := m.logins.loginOf(id)
+	if !ok {
+		return account.Identity{}, page.ErrNotFound
+	}
+
+	return account.Identity{ID: id, Login: login}, nil
+}
+
+// Register creates the account and links the identity to it in one step.
+func (m *memoryLinks) Register(ctx context.Context, rec account.Record, issuer, subject string) (account.Record, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	key := identity{issuer: issuer, subject: subject}
+	if _, held := m.owner[key]; held {
+		return account.Record{}, page.ErrIdentityLinked
+	}
+
+	created, err := m.logins.Create(ctx, rec)
+	if err != nil {
+		return account.Record{}, fmt.Errorf("example: create the account: %w", err)
+	}
+
+	m.owner[key] = created.ID
+	m.accounts[created.ID] = true
+
+	return created, nil
 }
 
 // Linked reports whether the account has a linked identity.

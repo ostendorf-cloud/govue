@@ -10,15 +10,19 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ostendorf-cloud/govue/account"
+	"github.com/ostendorf-cloud/govue/account/page"
 	"github.com/ostendorf-cloud/govue/logging"
 	"github.com/ostendorf-cloud/govue/session"
 )
@@ -102,7 +106,19 @@ func newSetApp(t *testing.T) (*app, *testClock, *atomic.Int32) {
 func newSetAppOver(t *testing.T, transport http.RoundTripper) (*app, *testClock) {
 	t.Helper()
 
+	return newSetAppEnv(t, transport, nil)
+}
+
+// newSetAppEnv is newSetAppOver with a change to the environment of the
+// application, for a test that needs another setting.
+func newSetAppEnv(t *testing.T, transport http.RoundTripper, change func(env map[string]string)) (*app, *testClock) {
+	t.Helper()
+
 	env := setEnv(t)
+	if change != nil {
+		change(env)
+	}
+
 	cfg, err := loadConfig(func(key string) string { return env[key] })
 	if err != nil {
 		t.Fatalf("loadConfig: %v", err)
@@ -184,8 +200,9 @@ func (s signingProviders) RoundTrip(r *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, err
 		}
-		nonce, subject, _ := strings.Cut(form.Get("code"), "|")
-		token, err := s.idToken(issuer, s.clients[r.URL.Host], nonce, subject)
+		nonce, rest, _ := strings.Cut(form.Get("code"), "|")
+		subject, claims, _ := strings.Cut(rest, "|")
+		token, err := s.idToken(issuer, s.clients[r.URL.Host], nonce, subject, claims)
 		if err != nil {
 			return nil, err
 		}
@@ -200,8 +217,9 @@ func (s signingProviders) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// idToken signs an ES256 ID token that passes every check of the provider.
-func (s signingProviders) idToken(issuer, client, nonce, subject string) (string, error) {
+// idToken signs an ES256 ID token that passes every check of the provider. The
+// claims variant says what it holds about the address, see claimsOf.
+func (s signingProviders) idToken(issuer, client, nonce, subject, claims string) (string, error) {
 	now := time.Now()
 	encode := func(v any) (string, error) {
 		raw, err := json.Marshal(v)
@@ -216,11 +234,22 @@ func (s signingProviders) idToken(issuer, client, nonce, subject string) (string
 	if err != nil {
 		return "", err
 	}
-	payload, err := encode(map[string]any{
+	claimSet := map[string]any{
 		"iss": issuer, "sub": subject, "aud": client, "azp": client, "nonce": nonce,
 		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
 		"preferred_username": "example-user",
-	})
+	}
+	if claims != claimsNoEmail {
+		claimSet["email"] = emailOf(issuer, subject)
+	}
+	switch claims {
+	case claimsUnverified:
+		claimSet["email_verified"] = false
+	case claimsNoEmail, claimsNoFlag:
+	default:
+		claimSet["email_verified"] = true
+	}
+	payload, err := encode(claimSet)
 	if err != nil {
 		return "", err
 	}
@@ -238,9 +267,25 @@ func (s signingProviders) idToken(issuer, client, nonce, subject string) (string
 	return signing + "." + base64.RawURLEncoding.EncodeToString(signature), nil
 }
 
-// signInAt runs a whole sign in at the provider called name, for the account
-// the provider calls subject, and returns the session it started.
-func signInAt(t *testing.T, a *app, name, subject string) session.Session {
+// emailOf is the address the test providers vouch for a subject: the subject at
+// the host of the issuer, so the same subject at two providers has two
+// addresses.
+func emailOf(issuer, subject string) string {
+	return subject + "@" + strings.TrimPrefix(issuer, "https://")
+}
+
+// claimsOf are the variants of the email claims a test provider sends. The
+// default is a verified address.
+const (
+	claimsUnverified = "unverified" // email_verified is false
+	claimsNoEmail    = "noemail"    // no email claim at all
+	claimsNoFlag     = "noflag"     // an email without email_verified
+)
+
+// callbackAt runs a login at the provider called name up to the callback and
+// returns the answer of the callback. The provider vouches for subject with the
+// claims variant given, "" for a verified address.
+func callbackAt(t *testing.T, a *app, name, subject, claims string) *httptest.ResponseRecorder {
 	t.Helper()
 
 	start := browserCall(t, a, http.MethodGet, "/login/"+name, "")
@@ -253,9 +298,18 @@ func signInAt(t *testing.T, a *app, name, subject string) session.Session {
 		t.Fatalf("location: %v", err)
 	}
 
-	code := u.Query().Get("nonce") + "|" + subject
-	w := browserCall(t, a, http.MethodGet,
+	code := u.Query().Get("nonce") + "|" + subject + "|" + claims
+
+	return browserCall(t, a, http.MethodGet,
 		"/login/"+name+"/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(u.Query().Get("state")), "", login)
+}
+
+// signInAt runs a whole sign in at the provider called name, for the account
+// the provider calls subject, and returns the session it started.
+func signInAt(t *testing.T, a *app, name, subject string) session.Session {
+	t.Helper()
+
+	w := callbackAt(t, a, name, subject, "")
 	cookie := sessionCookie(a, w)
 	if w.Code != http.StatusFound || cookie == nil {
 		t.Fatalf("callback at %s = %d %s, want 302 with a session", name, w.Code, w.Body.String())
@@ -303,30 +357,108 @@ func TestSignInKeysTheAccountOnIssuerAndSubject(t *testing.T) {
 	}
 }
 
-func TestOIDCAccountID(t *testing.T) {
+// idOfLogin is the id of the account that holds the login, and false for none.
+func idOfLogin(t *testing.T, a *app, login string) (string, bool) {
+	t.Helper()
+
+	rec, err := a.accountStore.FindByLogin(t.Context(), login)
+	if errors.Is(err, account.ErrNotFound) {
+		return "", false
+	}
+	if err != nil {
+		t.Fatalf("FindByLogin: %v", err)
+	}
+
+	return rec.ID, true
+}
+
+// The first sign in creates a local account from the verified address, and the
+// next one finds it again, whatever the registration switch says by then.
+func TestSignInCreatesTheAccountOnTheFirstSignIn(t *testing.T) {
+	t.Parallel()
+	a, _ := newSetAppOver(t, newSigningProviders(t))
+
+	const subject = "first-subject"
+
+	first := signInAt(t, a, "keycloak", subject)
+	wantLogin := emailOf(keycloakIssuer, subject)
+
+	if first.Subject == "" || first.Username != wantLogin {
+		t.Fatalf("session = subject %q, username %q, want an account id and the address %q", first.Subject, first.Username, wantLogin)
+	}
+
+	if id, ok := idOfLogin(t, a, wantLogin); !ok || id != first.Subject {
+		t.Errorf("the account store holds %q for the login, found %t, want %q", id, ok, first.Subject)
+	}
+
+	if linked, _ := a.pageLinks.Linked(t.Context(), first.Subject); !linked {
+		t.Error("the new account has no linked identity")
+	}
+
+	// Registration closes. The person has an account, so the sign in stays open.
+	a.cfg.allowSignup = false
+
+	if again := signInAt(t, a, "keycloak", subject); again.Subject != first.Subject {
+		t.Errorf("a second sign in reached %q, want %q", again.Subject, first.Subject)
+	}
+}
+
+func TestSignInRefusesWhenNoAccountMayBeCreated(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name              string
-		issuerA, subjectA string
-		issuerB, subjectB string
-		same              bool
+		name   string
+		open   bool
+		claims string
+		taken  bool
 	}{
-		{name: "the same pair", issuerA: "https://a.example.test", subjectA: "s", issuerB: "https://a.example.test", subjectB: "s", same: true},
-		{name: "another issuer", issuerA: "https://a.example.test", subjectA: "s", issuerB: "https://b.example.test", subjectB: "s"},
-		{name: "another subject", issuerA: "https://a.example.test", subjectA: "s", issuerB: "https://a.example.test", subjectB: "t"},
-		{name: "a moved boundary", issuerA: "ab", subjectA: "c", issuerB: "a", subjectB: "bc"},
-		{name: "a swapped pair", issuerA: "a", subjectA: "b", issuerB: "b", subjectB: "a"},
+		{name: "registration closed", open: false},
+		{name: "email not verified", open: true, claims: claimsUnverified},
+		{name: "email without a verified flag", open: true, claims: claimsNoFlag},
+		{name: "no email", open: true, claims: claimsNoEmail},
+		{name: "email of an existing account", open: true, taken: true},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			a := oidcAccountID(tc.issuerA, tc.subjectA)
-			b := oidcAccountID(tc.issuerB, tc.subjectB)
-			if (a == b) != tc.same {
-				t.Errorf("ids %q and %q, same = %t, want %t", a, b, a == b, tc.same)
+			a, _ := newSetAppEnv(t, newSigningProviders(t), func(env map[string]string) {
+				env["ALLOW_SIGNUP"] = strconv.FormatBool(tc.open)
+			})
+
+			const subject = "refused-subject"
+
+			var existing string
+
+			if tc.taken {
+				rec, err := a.accountStore.Create(t.Context(), account.Record{Login: emailOf(keycloakIssuer, subject)})
+				if err != nil {
+					t.Fatalf("create the existing account: %v", err)
+				}
+
+				existing = rec.ID
+			}
+
+			w := callbackAt(t, a, "keycloak", subject, tc.claims)
+			if w.Code != http.StatusUnauthorized || sessionCookie(a, w) != nil {
+				t.Fatalf("callback = %d with session %t, want 401 and none", w.Code, sessionCookie(a, w) != nil)
+			}
+
+			if _, err := a.pageLinks.AccountOf(t.Context(), keycloakIssuer, subject); !errors.Is(err, page.ErrNotFound) {
+				t.Errorf("the refused sign in linked the identity: %v", err)
+			}
+
+			if tc.taken {
+				if linked, _ := a.pageLinks.Linked(t.Context(), existing); linked {
+					t.Error("the identity was linked to the account that holds the address")
+				}
+
+				return
+			}
+
+			if _, ok := idOfLogin(t, a, emailOf(keycloakIssuer, subject)); ok {
+				t.Error("the refused sign in created an account")
 			}
 		})
 	}

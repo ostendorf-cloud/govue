@@ -5,10 +5,17 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+
+	"github.com/ostendorf-cloud/govue/account"
+	"github.com/ostendorf-cloud/govue/account/accounttest"
+	"github.com/ostendorf-cloud/govue/account/page"
 )
 
 const (
@@ -91,7 +98,7 @@ func loginCookieOf(a *app, w *httptest.ResponseRecorder) *http.Cookie {
 func TestMemoryLinks(t *testing.T) {
 	t.Parallel()
 
-	links := newMemoryLinks()
+	links := newMemoryLinks(nil)
 
 	linked, err := links.Link(t.Context(), "acct-1", linkIssuer, "subject-1")
 	if err != nil || !linked {
@@ -116,6 +123,60 @@ func TestMemoryLinks(t *testing.T) {
 
 	if got, _ := links.Linked(t.Context(), "acct-3"); got {
 		t.Error("Linked of an account without a link = true")
+	}
+}
+
+// Of many first sign ins of one identity, exactly one creates an account.
+func TestMemoryLinksRegisterOnceForOneIdentity(t *testing.T) {
+	t.Parallel()
+
+	logins := newRenamedLogins(accounttest.NewMemoryStore(accounttest.MemoryConfig{}))
+	links := newMemoryLinks(logins)
+
+	const racers = 16
+
+	var (
+		wg      sync.WaitGroup
+		start   = make(chan struct{})
+		created atomic.Int32
+		refused atomic.Int32
+	)
+
+	for range racers {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			<-start
+
+			_, err := links.Register(t.Context(), account.Record{Login: "race@example.test"}, linkIssuer, "subject-1")
+
+			switch {
+			case err == nil:
+				created.Add(1)
+			case errors.Is(err, page.ErrIdentityLinked):
+				refused.Add(1)
+			default:
+				t.Errorf("Register: %v", err)
+			}
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+
+	if created.Load() != 1 || refused.Load() != racers-1 {
+		t.Errorf("created %d and refused %d, want 1 and %d", created.Load(), refused.Load(), racers-1)
+	}
+
+	got, err := links.AccountOf(t.Context(), linkIssuer, "subject-1")
+	if err != nil || got.Login != "race@example.test" {
+		t.Errorf("AccountOf = %+v, %v, want the account of the winner", got, err)
+	}
+
+	if _, err := links.Register(t.Context(), account.Record{Login: "race@example.test"}, linkIssuer, "subject-2"); !errors.Is(err, account.ErrConflict) {
+		t.Errorf("Register of a taken login = %v, want account.ErrConflict", err)
 	}
 }
 

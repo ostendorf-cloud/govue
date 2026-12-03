@@ -76,6 +76,9 @@ type app struct {
 	accountPage    *page.Handlers
 	// pageLinks are the linked identities of the account page, in memory.
 	pageLinks *memoryLinks
+	// registrar turns the identity of a provider into a local account at the
+	// callback. See buildAccountPage.
+	registrar *page.OIDCRegistrar
 	// pageSender and pagePending are the mail change's fake sender and pending
 	// store, and pageConfirmCORS the CORS handler of its confirm route, which
 	// sits outside the session chain. See buildAccountPage.
