@@ -105,6 +105,12 @@ now.
 
 - `oidc` in `info` is `{enabled, linked}`. `has_password` is false for an account whose store
   record has no password hash.
+- With several providers `oidc` adds `providers`, a list of `{name, label}` in configured order,
+  and `POST oidc/link` takes `{"provider": "<name>"}`. The routes are `/login/<name>` and
+  `/login/<name>/callback`, the variables `OIDC_PROVIDERS` and `OIDC_<NAME>_*`, see the README.
+  The login cookie carries the provider name, and a callback refuses the login of another
+  provider before it checks the state. `linked` stays one boolean. Unlinking and a list of the
+  linked identities stay out of scope.
 - The finish of a link is the site's OIDC callback, an `oidc.Handlers` value whose
   `StartSession` links the identity instead of starting a session. wishlist does this today.
   The callback tells a link from a sign in by an additive field of `oidc.Login`, see below.
@@ -249,8 +255,9 @@ type Config struct {
 }
 
 type OIDCConfig struct {
-    Provider *oidc.Provider  // required
-    Logins   oidc.LoginStore // required
+    Provider  *oidc.Provider  // one provider, exclusive with Providers
+    Providers *oidc.Set       // several providers by name, exclusive with Provider
+    Logins    oidc.LoginStore // required
     Links    OIDCLinks       // required
     Landing  string          // a path on the site, empty: the account page path
 }
