@@ -342,7 +342,7 @@ func TestOIDCLinkFinish(t *testing.T) {
 		cookie, login := f.begin()
 		wantLanding(t, f.finish(cookie, login, linkSubject), "/account?link=failed")
 
-		if got := f.links.ownerOf(f.provider.Issuer(), linkSubject); got != accountB {
+		if got := f.links.ownerOf(f.provider.Issuer()); got != accountB {
 			t.Errorf("the identity belongs to %q afterwards, want %q", got, accountB)
 		}
 
@@ -409,7 +409,7 @@ func TestOIDCLinkFinish(t *testing.T) {
 			t.Errorf("Link calls = %+v, want one for the account of the session %q", f.links.calls, accountA)
 		}
 
-		if got := f.links.ownerOf(f.provider.Issuer(), linkSubject); got != accountA {
+		if got := f.links.ownerOf(f.provider.Issuer()); got != accountA {
 			t.Errorf("the identity belongs to %q, want %q", got, accountA)
 		}
 	})
@@ -423,7 +423,7 @@ func TestOIDCLinkFinish(t *testing.T) {
 
 		wantLanding(t, f.finish(cookie, login, linkSubject), "/account?link=done")
 
-		if got := f.links.ownerOf(f.provider.Issuer(), linkSubject); got != accountB {
+		if got := f.links.ownerOf(f.provider.Issuer()); got != accountB {
 			t.Errorf("the identity belongs to %q, want the account of the finishing session %q", got, accountB)
 		}
 	})

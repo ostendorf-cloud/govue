@@ -256,6 +256,9 @@ repeated here.
   key of the wrong password budget, and `HandlerConfig.AccountLimiter` applies it to
   `ChangePassword`: peek before the derivation, take only after a wrong password, nil is off.
   `oidc.Login.Link` (cookie `lk`, omitted when false) marks a link login, a zero value a sign in.
+  `oidc.Set` holds several providers by name, with `/login/<name>` and `/login/<name>/callback`,
+  `oidc.LoadSet` reads `OIDC_PROVIDERS` and `OIDC_<NAME>_*`, and `Login.Provider` binds a login
+  to one provider, so a callback refuses the login of another.
 - `account/page` is the account page of a signed in account. A control is on when its marker
   field is set, and `New` names every missing field of an enabled control, never a silent off.
   It imports `account` and never `session`. `AccountLimiter` is the one value the site also

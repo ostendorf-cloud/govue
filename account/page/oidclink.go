@@ -35,11 +35,15 @@ var (
 	errLinkNoSession = errors.New("page: no session to link the identity to")
 	errLinkNotLink   = errors.New("page: the login is a sign in, not a link")
 	errLinkTaken     = errors.New("page: the identity belongs to another account")
+	errLinkNoIssuer  = errors.New("page: the verified identity has no issuer")
 )
 
 // linkState is what the OIDC link keeps. It is nil while the control is off.
+// It serves one provider (provider and handlers) or a set (set and
+// setHandlers), never both.
 type linkState struct {
 	provider *oidc.Provider
+	set      *oidc.Set
 	logins   oidc.LoginStore
 	links    OIDCLinks
 
@@ -47,8 +51,11 @@ type linkState struct {
 	done   string
 	failed string
 
-	// handlers finish the link, see [Handlers.OIDCLinkHandlers].
-	handlers *oidc.Handlers
+	// handlers finish the link of a single provider, see
+	// [Handlers.OIDCLinkHandlers]. setHandlers do it for a set, see
+	// [Handlers.OIDCLinkSetHandlers].
+	handlers    *oidc.Handlers
+	setHandlers *oidc.SetHandlers
 }
 
 // landingURL returns landing with the link parameter set to result. The
@@ -75,10 +82,28 @@ func landingURL(landing, result string) string {
 func newLinkState(h *Handlers, cfg *OIDCConfig) (*linkState, error) {
 	l := &linkState{
 		provider: cfg.Provider,
+		set:      cfg.Providers,
 		logins:   cfg.Logins,
 		links:    cfg.Links,
 		done:     landingURL(cfg.Landing, linkDone),
 		failed:   landingURL(cfg.Landing, linkFailed),
+	}
+
+	if cfg.Providers.Len() > 0 {
+		handlers, err := oidc.NewSetHandlers(cfg.Providers, oidc.SetHandlerConfig{
+			Logins:       cfg.Logins,
+			StartSession: h.linkSession,
+			Success:      l.done,
+			NoNext:       true,
+			OnError:      l.refuse,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("page: build the link handlers: %w", err)
+		}
+
+		l.setHandlers = handlers
+
+		return l, nil
 	}
 
 	handlers, err := oidc.NewHandlers(oidc.HandlerConfig{
@@ -149,7 +174,57 @@ func (h *Handlers) OIDCLinkHandlers() *oidc.Handlers {
 	return h.link.handlers
 }
 
-type linkRequest struct{}
+// OIDCLinkSetHandlers are the handlers of the link finish of a site with
+// [OIDCConfig.Providers]: one callback per provider name. They are nil without
+// [Config.OIDC] and with a single [OIDCConfig.Provider].
+//
+// The site's callback route of the provider called name reads the login
+// cookie and sends a login with Link set to Callback(name) of these handlers.
+// The callback of a provider refuses the login that another provider started,
+// so a link started at one provider never finishes at the callback of another.
+// Everything else is as for [Handlers.OIDCLinkHandlers].
+func (h *Handlers) OIDCLinkSetHandlers() *oidc.SetHandlers {
+	if h.link == nil {
+		return nil
+	}
+
+	return h.link.setHandlers
+}
+
+// linkRequest is the body of the link start. Provider is the name of a
+// provider of [OIDCConfig.Providers], and may be left out when the set holds
+// exactly one. A site with a single [OIDCConfig.Provider] sends `{}`.
+type linkRequest struct {
+	Provider string `json:"provider"`
+}
+
+// resolve picks the provider a link start is for. A name that is no provider
+// is a 400, and so is a missing name when the set holds several: the page must
+// say which one it means.
+func (l *linkState) resolve(name string) (*oidc.Provider, string, error) {
+	if l.set.Len() == 0 {
+		if name != "" {
+			return nil, "", api.Invalid("provider is not a provider of this site")
+		}
+
+		return l.provider, "", nil
+	}
+
+	if name == "" {
+		if l.set.Len() != 1 {
+			return nil, "", api.Invalid("provider is required")
+		}
+
+		name = l.set.Names()[0]
+	}
+
+	p, ok := l.set.Provider(name)
+	if !ok {
+		return nil, "", api.Invalid("provider is not a provider of this site")
+	}
+
+	return p, name, nil
+}
 
 type linkResponse struct {
 	Redirect string `json:"redirect"`
@@ -174,14 +249,21 @@ func (h *Handlers) serveOIDCLink(w http.ResponseWriter, r *http.Request) error {
 		return api.Unauthenticated("log in first")
 	}
 
+	provider, name, err := h.link.resolve(req.Provider)
+	if err != nil {
+		return err
+	}
+
 	login, err := oidc.NewLogin("")
 	if err != nil {
 		return api.Internal(fmt.Errorf("page: generate the link login: %w", err))
 	}
 
 	login.Link = true
+	// The name binds the login to the callback of this provider alone.
+	login.Provider = name
 
-	target, err := h.link.provider.AuthCodeURL(r.Context(), login)
+	target, err := provider.AuthCodeURL(r.Context(), login)
 	if err != nil {
 		// AuthCodeURL has already written the cause to the log.
 		return api.Unavailable("the identity provider is unavailable")
@@ -203,6 +285,18 @@ func (h *Handlers) serveOIDCLink(w http.ResponseWriter, r *http.Request) error {
 func (h *Handlers) linkSession(ctx context.Context, w http.ResponseWriter, r *http.Request, id oidc.Identity) error {
 	if id.Subject == "" {
 		return errLinkNoSubject
+	}
+
+	// The issuer is the one of the provider that verified the token, so a set
+	// needs no closure per provider here. A single provider falls back to its
+	// own for an identity built without one.
+	issuer := id.Issuer
+	if issuer == "" && h.link.provider != nil {
+		issuer = h.link.provider.Issuer()
+	}
+
+	if issuer == "" {
+		return errLinkNoIssuer
 	}
 
 	// The callback has read the login and cleared its cookie. A request that
@@ -227,7 +321,7 @@ func (h *Handlers) linkSession(ctx context.Context, w http.ResponseWriter, r *ht
 		return errLinkNoSession
 	}
 
-	linked, err := h.link.links.Link(ctx, current.ID, h.link.provider.Issuer(), id.Subject)
+	linked, err := h.link.links.Link(ctx, current.ID, issuer, id.Subject)
 	if err != nil {
 		return typeCause("link the identity", err)
 	}

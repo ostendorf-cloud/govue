@@ -190,6 +190,18 @@ func (h *Handlers) route(method string, fn api.HandlerFunc) http.Handler {
 type oidcInfo struct {
 	Enabled bool `json:"enabled"`
 	Linked  bool `json:"linked"`
+
+	// Providers names the configured providers, in the order of the set, so a
+	// page can show one button per provider. It is left out for a site with a
+	// single [OIDCConfig.Provider].
+	Providers []oidcProviderInfo `json:"providers,omitempty"`
+}
+
+// oidcProviderInfo is one provider of [oidcInfo]: the name the link start
+// takes and the text of its button.
+type oidcProviderInfo struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
 }
 
 // infoResponse is the body of [Handlers.Info].
@@ -234,6 +246,10 @@ func (h *Handlers) Info() http.Handler {
 			OIDC:        oidcInfo{Enabled: h.link != nil},
 		}
 		if h.link != nil {
+			for _, name := range h.link.set.Names() {
+				out.OIDC.Providers = append(out.OIDC.Providers, oidcProviderInfo{Name: name, Label: h.link.set.Label(name)})
+			}
+
 			out.OIDC.Linked, err = h.link.links.Linked(r.Context(), id.ID)
 			if err != nil {
 				return api.Internal(fmt.Errorf("page: check for a linked identity: %w", err))

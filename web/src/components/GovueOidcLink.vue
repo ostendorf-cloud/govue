@@ -4,7 +4,7 @@
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
-import type { OidcLinkResult } from '../api/account'
+import type { OidcLinkResult, OidcProvider } from '../api/account'
 import type { ApiClient } from '../api/client'
 import { useGovueText } from '../i18n/plugin'
 import { isBearerClient } from '../composables/usePasskey'
@@ -27,6 +27,12 @@ const props = withDefaults(
     enabled?: boolean
     /** The account has a link already, `oidc.linked` of the info answer. */
     linked?: boolean
+    /**
+     * The providers of the site, `oidc.providers` of the info answer. One
+     * button each, which posts the name as `provider`. Without a list, or with
+     * an empty one, the section has the single button and posts `{}`.
+     */
+    providers?: OidcProvider[]
     /** Where the browser goes. The default is `location.assign`. A single
      *  page app with its own router passes its own. */
     navigate?: (url: string) => void
@@ -37,6 +43,7 @@ const props = withDefaults(
     path: '/account/oidc/link',
     enabled: true,
     linked: false,
+    providers: undefined,
     navigate: undefined,
     disabled: false,
     headingLevel: 2,
@@ -51,6 +58,8 @@ const visible = computed(() => props.enabled && !isBearerClient(props.client))
 // so a prerendered page and a hydrated one agree.
 const outcome = ref<LinkOutcome>()
 const busy = ref(false)
+// The provider whose button was pressed, so only that one shows the spinner.
+const pressed = ref('')
 
 // A back navigation from the provider may restore this page from the cache
 // with the button still busy.
@@ -68,16 +77,17 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', onPageShow))
 const problem = ref('')
 const requestId = ref('')
 
-async function link(): Promise<void> {
+async function link(provider?: string): Promise<void> {
   if (busy.value) {
     return
   }
   busy.value = true
+  pressed.value = provider ?? ''
   problem.value = ''
   requestId.value = ''
   outcome.value = undefined
   try {
-    const answer = await props.client.post<OidcLinkResult>(props.path, {})
+    const answer = await props.client.post<OidcLinkResult>(props.path, provider ? { provider } : {})
     const target = providerUrl(answer?.redirect)
     if (!target) {
       problem.value = t('govue.account.error.generic')
@@ -126,9 +136,25 @@ async function link(): Promise<void> {
         </p>
       </div>
 
-      <!-- There is no unlink route, so a linked account has nothing to press. -->
-      <div v-if="!linked">
-        <GovueButton variant="primary" :disabled="disabled" :loading="busy" @click="link">
+      <!--
+        There is no unlink route, so a linked account with the one provider has
+        nothing to press. With a list the server accepts any identity that no
+        other account holds, so the buttons stay.
+      -->
+      <div v-if="providers && providers.length > 0" class="flex flex-wrap gap-3">
+        <GovueButton
+          v-for="provider in providers"
+          :key="provider.name"
+          variant="primary"
+          :disabled="disabled || (busy && pressed !== provider.name)"
+          :loading="busy && pressed === provider.name"
+          @click="link(provider.name)"
+        >
+          {{ provider.label }}
+        </GovueButton>
+      </div>
+      <div v-else-if="!linked">
+        <GovueButton variant="primary" :disabled="disabled" :loading="busy" @click="link()">
           {{ t('govue.account.oidc.link') }}
         </GovueButton>
       </div>

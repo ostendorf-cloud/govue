@@ -60,6 +60,9 @@ var idpKey = sync.OnceValue(func() *rsa.PrivateKey {
 type linkIDP struct {
 	t *testing.T
 
+	// issuer is the issuer this provider answers for. Empty: idpIssuer.
+	issuer string
+
 	// Knobs the tests turn.
 	down        bool
 	tokenStatus int
@@ -67,6 +70,14 @@ type linkIDP struct {
 
 	mu         sync.Mutex
 	tokenCalls int
+}
+
+func (p *linkIDP) issuerURL() string {
+	if p.issuer == "" {
+		return idpIssuer
+	}
+
+	return p.issuer
 }
 
 func (p *linkIDP) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -79,10 +90,10 @@ func (p *linkIDP) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch r.URL.Path {
 	case "/.well-known/openid-configuration":
 		p.writeJSON(rec, map[string]string{
-			"issuer":                 idpIssuer,
-			"authorization_endpoint": idpIssuer + "/authorize",
-			"token_endpoint":         idpIssuer + "/token",
-			"jwks_uri":               idpIssuer + "/certs",
+			"issuer":                 p.issuerURL(),
+			"authorization_endpoint": p.issuerURL() + "/authorize",
+			"token_endpoint":         p.issuerURL() + "/token",
+			"jwks_uri":               p.issuerURL() + "/certs",
 		})
 	case "/certs":
 		key := idpKey().PublicKey
@@ -130,7 +141,7 @@ func (p *linkIDP) writeJSON(w http.ResponseWriter, v any) {
 func (p *linkIDP) issue(subject, nonce string) {
 	header, _ := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": "key-1"})
 	payload, _ := json.Marshal(map[string]any{
-		"iss": idpIssuer, "sub": subject, "aud": idpClientID, "azp": idpClientID,
+		"iss": p.issuerURL(), "sub": subject, "aud": idpClientID, "azp": idpClientID,
 		"exp": idpNow.Add(5 * time.Minute).Unix(), "iat": idpNow.Unix(), "nonce": nonce,
 		"preferred_username": "simon", "email": "simon@example.test",
 	})
@@ -215,11 +226,12 @@ func (m *memLinks) callCount() int {
 	return len(m.calls)
 }
 
-func (m *memLinks) ownerOf(issuer, subject string) string {
+// ownerOf is the account that holds the identity of linkSubject at issuer.
+func (m *memLinks) ownerOf(issuer string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	return m.owner[identityKey(issuer, subject)]
+	return m.owner[identityKey(issuer, linkSubject)]
 }
 
 // cookieLogins is an [oidc.LoginStore] that keeps the login as plain JSON in a

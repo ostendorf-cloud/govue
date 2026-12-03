@@ -53,6 +53,77 @@ describe('GovueOidcLink', () => {
     expect(screen.getByRole('button', LINK)).toBeEnabled()
   })
 
+  describe('with several providers', () => {
+    const PROVIDERS = [
+      { name: 'keycloak', label: 'Sign in with Keycloak' },
+      { name: 'example-cloud', label: 'Sign in with Example Cloud' },
+    ]
+
+    it('shows one button per provider and no single button', () => {
+      setup({ props: { providers: PROVIDERS } })
+
+      expect(screen.getByRole('button', { name: 'Sign in with Keycloak' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Sign in with Example Cloud' })).toBeEnabled()
+      expect(screen.queryByRole('button', LINK)).not.toBeInTheDocument()
+    })
+
+    it('posts the name of the pressed provider', async () => {
+      const user = userEvent.setup()
+      const { server, navigate } = setup({ props: { providers: PROVIDERS } })
+
+      await user.click(screen.getByRole('button', { name: 'Sign in with Example Cloud' }))
+
+      await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1))
+      expect(server.requests).toHaveLength(1)
+      expect(server.requests[0].body).toEqual({ provider: 'example-cloud' })
+    })
+
+    it('locks every button while one link runs', async () => {
+      const user = userEvent.setup()
+      const { server } = setup({ props: { providers: PROVIDERS } })
+
+      await user.click(screen.getByRole('button', { name: 'Sign in with Keycloak' }))
+
+      const other = screen.getByRole('button', { name: 'Sign in with Example Cloud' })
+      expect(other).toBeDisabled()
+      expect(other).not.toHaveAttribute('aria-busy', 'true')
+      expect(server.requests).toHaveLength(1)
+    })
+
+    it('keeps the buttons for a linked account, since the server takes a second link', async () => {
+      const user = userEvent.setup()
+      const { server } = setup({ props: { providers: PROVIDERS, linked: true } })
+
+      expect(screen.getByText('This account is linked to the provider.')).toBeVisible()
+      expect(screen.getAllByRole('button')).toHaveLength(2)
+
+      await user.click(screen.getByRole('button', { name: 'Sign in with Example Cloud' }))
+
+      await waitFor(() => expect(server.requests).toHaveLength(1))
+      expect(server.requests[0].body).toEqual({ provider: 'example-cloud' })
+    })
+
+    it('falls back to the single button for an empty list', async () => {
+      const user = userEvent.setup()
+      const { server } = setup({ props: { providers: [] } })
+
+      await user.click(screen.getByRole('button', LINK))
+
+      await waitFor(() => expect(server.requests).toHaveLength(1))
+      expect(server.requests[0].body).toEqual({})
+    })
+  })
+
+  it('posts an empty body without a provider list', async () => {
+    const user = userEvent.setup()
+    const { server } = setup()
+
+    await user.click(screen.getByRole('button', LINK))
+
+    await waitFor(() => expect(server.requests).toHaveLength(1))
+    expect(server.requests[0].body).toEqual({})
+  })
+
   it('has no button for a linked account, since no route unlinks', () => {
     setup({ props: { linked: true } })
 

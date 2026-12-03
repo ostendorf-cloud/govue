@@ -156,6 +156,7 @@ function paths(value: string | undefined): { path?: string } {
         :client="client"
         :enabled="info.oidc?.enabled === true"
         :linked="info.oidc?.linked === true"
+        :providers="info.oidc?.providers"
         :navigate="navigate"
         :heading-level="headingLevel"
       />

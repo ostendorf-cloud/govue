@@ -276,13 +276,14 @@ func (a *app) buildAccountPage(service *account.Service, logins *renamedLogins) 
 
 		// The OIDC link. The login cookie is the codec's, the one the sign in
 		// uses, and its Link field marks a login that links. The callback route
-		// sends such a login to OIDCLinkHandlers, see loginCallback. The
-		// landing page is the account page of the web app.
+		// of each provider sends such a login to OIDCLinkSetHandlers, see
+		// loginCallback. The info route names the providers, so the page shows
+		// one button each. The landing page is the account page of the web app.
 		OIDC: &page.OIDCConfig{
-			Provider: a.oidc,
-			Logins:   a.loginCodec,
-			Links:    a.pageLinks,
-			Landing:  "/account",
+			Providers: a.oidcSet,
+			Logins:    a.loginCodec,
+			Links:     a.pageLinks,
+			Landing:   "/account",
 		},
 
 		// The mail change. The sender is the in memory fake, like the contact

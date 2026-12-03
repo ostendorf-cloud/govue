@@ -46,6 +46,7 @@ export type {
   Enrolment,
   LoginResult,
   OidcLinkResult,
+  OidcProvider,
   PasswordChangeResult,
   Passkey,
   RevokeResult,

@@ -688,6 +688,73 @@ func (a *app) callback(w http.ResponseWriter, r *http.Request) {
 - A login whose cookie lacks `Link`, such as a cookie from before this field, still signs in.
 - `example/` shows the wiring with an in memory `OIDCLinks`.
 
+#### Several OIDC providers
+
+A site with more than one identity provider passes an `*oidc.Set` instead of one provider.
+`Provider` and `Providers` are exclusive, and a site with a single provider changes nothing.
+
+```go
+set, err := oidc.LoadSet(os.Getenv) // or oidc.NewSet(configs...)
+
+handlers, err := page.New(page.Config{
+    // ...
+    OIDC: &page.OIDCConfig{Providers: set, Logins: codec, Links: links, Landing: "/account"},
+})
+
+for _, name := range set.Names() {
+    mux.Handle("GET "+oidc.LoginPath(name), route(start(name)))       // /login/<name>
+    mux.Handle("GET "+oidc.CallbackPath(name), route(callback(name))) // /login/<name>/callback
+}
+```
+
+The environment cannot be listed, so `OIDC_PROVIDERS` names the providers and each name reads
+its own variables. A dash in the name is an underscore in the variable.
+
+| Variable | Meaning |
+| --- | --- |
+| `OIDC_PROVIDERS` | Names, comma separated, such as `keycloak,example-cloud`. |
+| `OIDC_REDIRECT_BASE_URL` | Origin of the site. The redirect URL of a provider is this plus `/login/<name>/callback`. |
+| `OIDC_<NAME>_ISSUER` | Issuer URL. Required. |
+| `OIDC_<NAME>_CLIENT_ID` | Client id. Required. |
+| `OIDC_<NAME>_CLIENT_SECRET` | Client secret. |
+| `OIDC_<NAME>_CLIENT_SECRET_FILE` | File that holds the client secret. One of the two is required, both together are an error. |
+| `OIDC_<NAME>_REDIRECT_URL` | Redirect URL of this provider. Replaces the base URL form. |
+| `OIDC_<NAME>_NAME` | Text of the button. Defaults to the name. |
+
+- A name is `[a-z][a-z0-9]*` with single dashes, at most 32 bytes. `callback` is reserved.
+  A duplicate or bad name is a startup error.
+- A provider with a missing or conflicting variable is refused at startup. The error lists
+  every problem, names the variable and never quotes a value.
+- The single provider variables (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` or
+  `OIDC_CLIENT_SECRET_FILE`, `OIDC_REDIRECT_URL`) still work. They describe one provider named
+  `default`. Mixing both schemes is an error.
+- Each login carries its provider name in the signed login cookie. A callback refuses the login
+  of another provider before it checks the state or asks for a token. A handler without a name
+  refuses a login that has one.
+- The link start takes `{"provider": "<name>"}`. The name may be left out only when the set has
+  one provider. An unknown name is a 400. Without a name on a single provider site the body
+  stays `{}`.
+- The info answer adds `oidc.providers`, a list of `{name, label}` in the order of
+  `OIDC_PROVIDERS`, only for a set. `GovueOidcLink` shows one button per entry.
+- The link keeps the pair issuer and subject. The same subject at two providers is two
+  identities, and an identity held by another account is refused for each provider.
+- `linked` stays one boolean. Which provider is linked, and unlinking, are not part of this.
+- `handlers.OIDCLinkSetHandlers()` replaces `OIDCLinkHandlers()` for a set, which is nil there.
+  The site's callback of a provider sends a login with `Link` set to
+  `OIDCLinkSetHandlers().Callback(name)`.
+- A login cookie in flight during the upgrade has no provider name and is refused by a named
+  callback. The visitor starts the login again.
+- With more than one provider a subject is unique per issuer only. Key the session and the
+  account on `Identity.Issuer` plus `Identity.Subject`, as a derived id that no two pairs can
+  share, such as a hash over both parts each behind its length. Never use `Subject` alone and
+  never a plain concatenation. `example/` does this in its sign in callback.
+- `OIDC_REDIRECT_BASE_URL` is a scheme, a host and an optional path. A query, a fragment and
+  userinfo are refused. It is read only with `OIDC_PROVIDERS`: next to the single provider
+  variables, or with no provider at all, a value is a startup error that names the variable.
+- `example/` reads either scheme. Its tests of several providers set `OIDC_PROVIDERS`, and
+  its other tests use the single provider variables. Its routes are `/login/<name>`. The
+  provider named `default` keeps `/login` and `/login/callback` too.
+
 #### Account deletion on the server
 
 `page.Config.DeleteData` turns the deletion on. It needs the sender, `From`, `RevokeURL` (the
