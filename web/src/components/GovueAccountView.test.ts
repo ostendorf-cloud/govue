@@ -169,6 +169,27 @@ describe('GovueAccountView', () => {
     expect(screen.queryByRole('heading', { name: 'Sign-in provider' })).not.toBeInTheDocument()
   })
 
+  it('shows one button per provider the info answer names', async () => {
+    setup({
+      serverOptions: {
+        info: {
+          oidc: {
+            enabled: true,
+            linked: false,
+            providers: [
+              { name: 'keycloak', label: 'Sign in with Keycloak' },
+              { name: 'example-cloud', label: 'Sign in with Example Cloud' },
+            ],
+          },
+        },
+      },
+    })
+
+    expect(await screen.findByRole('button', { name: 'Sign in with Keycloak' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Sign in with Example Cloud' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Link provider' })).not.toBeInTheDocument()
+  })
+
   it('shows a linked provider without a button', async () => {
     setup({ serverOptions: { info: { oidc: { enabled: true, linked: true } } } })
 

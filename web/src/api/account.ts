@@ -40,8 +40,18 @@ export interface AccountInfo {
   email: boolean
   /** The account deletion is on. */
   delete: boolean
-  oidc: { enabled: boolean; linked: boolean }
+  oidc: { enabled: boolean; linked: boolean; providers?: OidcProvider[] }
   [field: string]: unknown
+}
+
+/**
+ * One identity provider of the link, as `oidc.providers` of the info answer
+ * names it. `name` is what `POST oidc/link` takes as `provider`, `label` is
+ * the text of the button. A site with a single provider sends no list.
+ */
+export interface OidcProvider {
+  name: string
+  label: string
 }
 
 /** The 200 answer of the password change. The change stands in both cases. */
