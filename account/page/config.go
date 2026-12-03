@@ -149,10 +149,17 @@ func (cfg *JobConfig) validate() []string {
 
 // OIDCConfig is what the OIDC link needs.
 type OIDCConfig struct {
-	// Provider, Logins and Links are required.
-	Provider *oidc.Provider
-	Logins   oidc.LoginStore
-	Links    OIDCLinks
+	// Provider is the one identity provider of a site with a single provider.
+	// Providers is the set of a site that offers several. Exactly one of the
+	// two is required, and both together are refused. With Providers the link
+	// start takes a provider name, [Handlers.Info] lists the providers and
+	// [Handlers.OIDCLinkSetHandlers] is the finish.
+	Provider  *oidc.Provider
+	Providers *oidc.Set
+
+	// Logins and Links are required.
+	Logins oidc.LoginStore
+	Links  OIDCLinks
 
 	// Landing is a path on the site that the link flow returns to, with the
 	// query parameter link set to done or failed. It may carry a query of its
@@ -257,7 +264,10 @@ func (cfg *Config) validate() []string {
 	}
 
 	if o := cfg.OIDC; o != nil {
-		p.require("Config.OIDC", "Config.OIDC.Provider", o.Provider != nil)
+		p.require("Config.OIDC", "Config.OIDC.Provider or Config.OIDC.Providers", o.Provider != nil || o.Providers.Len() > 0)
+		if o.Provider != nil && o.Providers != nil {
+			p.add("Config.OIDC.Provider and Config.OIDC.Providers are both set, set only one")
+		}
 		p.require("Config.OIDC", "Config.OIDC.Logins", o.Logins != nil)
 		p.require("Config.OIDC", "Config.OIDC.Links", o.Links != nil)
 

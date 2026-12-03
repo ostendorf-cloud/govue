@@ -48,6 +48,16 @@
 // identity and a missing session among them, redirects to [OIDCConfig.Landing]
 // with link=failed and names no cause. Success redirects with link=done.
 //
+// A site with several providers sets [OIDCConfig.Providers] to an [oidc.Set]
+// instead of Provider, and the two are exclusive. The start takes the body
+// {"provider": "<name>"}, which may be left out only for a set of one, and an
+// unknown name is a 400. The login stores the name. The finish is
+// [Handlers.OIDCLinkSetHandlers], whose Callback takes the name of the route
+// the provider redirected to, and it refuses a login that another provider
+// started. The info answer lists the providers as name and label, so the view
+// shows one button per provider. The issuer comes from the verified token, so
+// the same subject at two providers is two identities.
+//
 // # The account deletion
 //
 // [Handlers.Delete] needs [Config.DeleteData], [Config.Sender], [Config.From],

@@ -60,7 +60,8 @@ type app struct {
 	loginCodec *session.Codec
 	protector  *csrf.Protector
 
-	oidc *oidc.Provider
+	// oidcSet is every identity provider of the sign in and the link, by name.
+	oidcSet *oidc.Set
 
 	// accounts are the local account handlers, with their own stricter rate
 	// limit. See buildAccounts.
@@ -285,15 +286,16 @@ func newApp(cfg config, logger *slog.Logger) (*app, error) {
 	// which never reads the cookie on such a request. See (*app).handler.
 	a.protector.ExemptBearer()
 
-	provider, err := oidc.New(oidc.Config{
-		Issuer:       cfg.oidcIssuer,
-		ClientID:     cfg.oidcClientID,
-		ClientSecret: cfg.oidcClientSecret,
-		RedirectURL:  cfg.oidcRedirectURL,
-		HTTPClient:   cfg.oidcHTTP,
-	})
+	// The configs are copied before the HTTP client is set, so the config the
+	// caller holds stays as it was.
+	providers := make([]oidc.ProviderConfig, len(cfg.oidcConfigs))
+	copy(providers, cfg.oidcConfigs)
+	for i := range providers {
+		providers[i].Config.HTTPClient = cfg.oidcHTTP
+	}
+	set, err := oidc.NewSet(providers...)
 	fail(err)
-	a.oidc = provider
+	a.oidcSet = set
 
 	// The favicon files are embedded from web/public, the one path a site keeps
 	// them at. A missing or empty file fails startup here, naming the file.
@@ -470,8 +472,7 @@ func (a *app) handler() http.Handler {
 	mux.Handle("GET /app", route(api.Handle(a.home)))
 	mux.Handle("GET /notes", route(api.Handle(a.listNotes)))
 	mux.Handle("POST /notes", route(api.Handle(a.createNote)))
-	mux.Handle("GET /login", route(api.Handle(a.loginStart)))
-	mux.Handle("GET /login/callback", route(api.Handle(a.loginCallback)))
+	a.mountLogins(mux, route)
 	mux.Handle("POST /logout", route(api.Handle(a.logout)))
 	if a.site != nil {
 		// The public pages. "GET /{$}" matches the root alone, so a prefixed

@@ -132,28 +132,37 @@ func (a *app) home(w http.ResponseWriter, r *http.Request) error {
 // to the provider. next is where the browser returns to after the callback;
 // only a same site path is accepted, so this redirect can never be pointed
 // off site.
-func (a *app) loginStart(w http.ResponseWriter, r *http.Request) error {
-	next := r.URL.Query().Get("next")
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		next = "/"
-	}
+//
+// The handler is the one of the provider called name. The login carries that
+// name, signed into the cookie, so only the callback of the same provider
+// finishes it.
+func (a *app) loginStart(name string) func(http.ResponseWriter, *http.Request) error {
+	provider, _ := a.oidcSet.Provider(name)
 
-	login, err := oidc.NewLogin(next)
-	if err != nil {
-		return api.Internal(err)
-	}
-	if err := a.loginCodec.SetLoginCookie(w, login); err != nil {
-		return api.Internal(err)
-	}
+	return func(w http.ResponseWriter, r *http.Request) error {
+		next := r.URL.Query().Get("next")
+		if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+			next = "/"
+		}
 
-	authURL, err := a.oidc.AuthCodeURL(r.Context(), login)
-	if err != nil {
-		// oidc.Provider already logged the cause; the client only needs to
-		// know a retry now will not help.
-		return api.Unavailable("the identity provider is not available")
+		login, err := oidc.NewLogin(next)
+		if err != nil {
+			return api.Internal(err)
+		}
+		login.Provider = name
+		if err := a.loginCodec.SetLoginCookie(w, login); err != nil {
+			return api.Internal(err)
+		}
+
+		authURL, err := provider.AuthCodeURL(r.Context(), login)
+		if err != nil {
+			// oidc.Provider already logged the cause; the client only needs to
+			// know a retry now will not help.
+			return api.Unavailable("the identity provider is not available")
+		}
+		http.Redirect(w, r, authURL, http.StatusFound)
+		return nil
 	}
-	http.Redirect(w, r, authURL, http.StatusFound)
-	return nil
 }
 
 // signInCallback finishes the sign in the provider redirected back from: the
@@ -162,43 +171,52 @@ func (a *app) loginStart(w http.ResponseWriter, r *http.Request) error {
 // code is exchanged for the verified identity. The codec neither reads nor
 // clears the login cookie of a bearer request, so such a request never
 // finishes a browser's login.
-func (a *app) signInCallback(w http.ResponseWriter, r *http.Request) error {
-	var login oidc.Login
-	if err := a.loginCodec.ReadLoginCookie(w, r, &login); err != nil {
-		return api.Unauthenticated("login expired, please try again")
-	}
+//
+// The handler is the one of the provider called name. A login that another
+// provider started is refused before its state or its code is looked at,
+// since the cookie is one for every provider and the signature alone does not
+// say which provider it was for.
+func (a *app) signInCallback(name string) func(http.ResponseWriter, *http.Request) error {
+	provider, _ := a.oidcSet.Provider(name)
 
-	if !login.MatchesState(r.URL.Query().Get("state")) {
-		return api.Unauthenticated("login does not match this browser")
-	}
+	return func(w http.ResponseWriter, r *http.Request) error {
+		var login oidc.Login
+		if err := a.loginCodec.ReadLoginCookie(w, r, &login); err != nil {
+			return api.Unauthenticated("login expired, please try again")
+		}
 
-	identity, err := a.oidc.Exchange(r.Context(), r.URL.Query().Get("code"), login)
-	if err != nil {
-		return api.Unauthenticated("login could not be completed, please try again")
-	}
+		if login.Provider != name || !login.MatchesState(r.URL.Query().Get("state")) {
+			return api.Unauthenticated("login does not match this browser")
+		}
 
-	// An account that waits for its removal gets no session on this path
-	// either. The answer is the one of a failed exchange.
-	if a.accountStore.queued(identity.Subject) {
-		return api.Unauthenticated("login could not be completed, please try again")
-	}
+		identity, err := provider.Exchange(r.Context(), r.URL.Query().Get("code"), login)
+		if err != nil {
+			return api.Unauthenticated("login could not be completed, please try again")
+		}
 
-	if _, err := a.sessions.Start(r.Context(), w, session.Session{
-		Subject:  identity.Subject,
-		Username: identity.Username,
-		Name:     identity.Name,
-		Email:    identity.Email,
-		Groups:   identity.Groups,
-	}); err != nil {
-		return api.Internal(err)
-	}
+		// An account that waits for its removal gets no session on this path
+		// either. The answer is the one of a failed exchange.
+		if a.accountStore.queued(identity.Subject) {
+			return api.Unauthenticated("login could not be completed, please try again")
+		}
 
-	next := login.Next
-	if next == "" {
-		next = "/"
+		if _, err := a.sessions.Start(r.Context(), w, session.Session{
+			Subject:  identity.Subject,
+			Username: identity.Username,
+			Name:     identity.Name,
+			Email:    identity.Email,
+			Groups:   identity.Groups,
+		}); err != nil {
+			return api.Internal(err)
+		}
+
+		next := login.Next
+		if next == "" {
+			next = "/"
+		}
+		http.Redirect(w, r, next, http.StatusFound)
+		return nil
 	}
-	http.Redirect(w, r, next, http.StatusFound)
-	return nil
 }
 
 // logout ends the session the request carries. It is an unsafe method, so

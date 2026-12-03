@@ -8,8 +8,33 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/ostendorf-cloud/govue/api"
 	"github.com/ostendorf-cloud/govue/oidc"
 )
+
+// mountLogins mounts the login and the callback of every provider: GET
+// /login/<name> and GET /login/<name>/callback, the paths oidc.LoginPath and
+// oidc.CallbackPath name. The names are checked by oidc.NewSet, so a pattern
+// built from one is a plain path.
+//
+// A site that set the single provider variables has one provider called
+// oidc.LegacyName. Its old routes, GET /login and GET /login/callback, stay
+// mounted for it, so a redirect URL registered at the provider keeps working.
+// They run the same handlers, and the login binds to the same name.
+func (a *app) mountLogins(mux *http.ServeMux, route func(http.Handler) http.Handler) {
+	for _, name := range a.oidcSet.Names() {
+		start := route(api.Handle(a.loginStart(name)))
+		callback := route(api.Handle(a.loginCallback(name)))
+
+		mux.Handle("GET "+oidc.LoginPath(name), start)
+		mux.Handle("GET "+oidc.CallbackPath(name), callback)
+
+		if name == oidc.LegacyName {
+			mux.Handle("GET /login", start)
+			mux.Handle("GET /login/callback", callback)
+		}
+	}
+}
 
 // memoryLinks is the linked identities of this example, in memory. A site keeps
 // them in its own table with a unique key over the issuer and the subject, so
@@ -53,25 +78,32 @@ func (m *memoryLinks) Link(_ context.Context, id, issuer, subject string) (bool,
 	return true, nil
 }
 
-// loginCallback is the one callback route of the example. The signed login
-// cookie says which flow it finishes: a login the account page started has
-// Link set and goes to the link handlers, which link the identity to the
-// account of the current session and start no session. Any other login, and a
-// request without a valid cookie, goes to the sign in.
+// loginCallback is the callback route of the provider called name. The signed
+// login cookie says which flow it finishes: a login the account page started
+// has Link set and goes to the link handlers of this provider, which link the
+// identity to the account of the current session and start no session. Any
+// other login, and a request without a valid cookie, goes to the sign in.
+//
+// Both flows refuse a login that another provider started, so the choice here
+// is never what keeps providers apart.
 //
 // The cookie is read here into a writer that is thrown away, so this read adds
 // no clearing cookie to the answer. The chosen flow reads the cookie again
 // from the request, which still carries it, and clears it itself. The link
 // finish reads it twice, so its answer may carry more than one clearing cookie.
-func (a *app) loginCallback(w http.ResponseWriter, r *http.Request) error {
-	var login oidc.Login
-	if err := a.loginCodec.ReadLoginCookie(discardWriter{}, r, &login); err == nil && login.Link {
-		a.accountPage.OIDCLinkHandlers().Callback().ServeHTTP(w, r)
+func (a *app) loginCallback(name string) func(http.ResponseWriter, *http.Request) error {
+	signIn := a.signInCallback(name)
 
-		return nil
+	return func(w http.ResponseWriter, r *http.Request) error {
+		var login oidc.Login
+		if err := a.loginCodec.ReadLoginCookie(discardWriter{}, r, &login); err == nil && login.Link {
+			a.accountPage.OIDCLinkSetHandlers().Callback(name).ServeHTTP(w, r)
+
+			return nil
+		}
+
+		return signIn(w, r)
 	}
-
-	return a.signInCallback(w, r)
 }
 
 // discardWriter takes the headers of a read whose answer nobody wants.

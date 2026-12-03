@@ -19,6 +19,7 @@ import (
 	"github.com/ostendorf-cloud/govue/database"
 	"github.com/ostendorf-cloud/govue/envconf"
 	"github.com/ostendorf-cloud/govue/logging"
+	"github.com/ostendorf-cloud/govue/oidc"
 )
 
 // minKeyBytes is the shortest decoded key config accepts for a signing
@@ -37,10 +38,11 @@ type config struct {
 	sessionKey []byte
 	csrfKey    []byte
 
-	oidcIssuer       string
-	oidcClientID     string
-	oidcClientSecret string
-	oidcRedirectURL  string
+	// oidcConfigs are the identity providers, read by oidc.LoadConfigs: the
+	// names in OIDC_PROVIDERS with their OIDC_<NAME>_ variables, or the single
+	// provider variables OIDC_ISSUER and the others as the provider "default".
+	// At least one is required. newApp adds the HTTP client and builds the set.
+	oidcConfigs []oidc.ProviderConfig
 
 	allowedOrigins []string
 
@@ -174,11 +176,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 	cfg.csrfKey, err = decodeKey("CSRF_KEY", l.Secret("CSRF_KEY"))
 	fail(err)
 
-	cfg.oidcIssuer = l.Required("OIDC_ISSUER")
-	cfg.oidcClientID = l.Required("OIDC_CLIENT_ID")
-	cfg.oidcClientSecret = l.Required("OIDC_CLIENT_SECRET")
-	if redirectURL := l.URL("OIDC_REDIRECT_URL", ""); redirectURL != nil {
-		cfg.oidcRedirectURL = redirectURL.String()
+	// The loader reads the environment through the same getenv. Its errors name
+	// the variable and never quote a value.
+	cfg.oidcConfigs, err = oidc.LoadConfigs(getenv)
+	fail(err)
+	if err == nil && len(cfg.oidcConfigs) == 0 {
+		fail(fmt.Errorf("%s: list at least one provider, or set OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET", oidc.EnvProviders))
 	}
 
 	cfg.allowedOrigins = l.List("ALLOWED_ORIGINS")
