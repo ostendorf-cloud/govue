@@ -57,8 +57,8 @@ func TestRenamedLoginsRenameDuringDeletion(t *testing.T) {
 			defer wg.Done()
 			<-start
 
-			// A queued account keeps its login, so the rename is refused with a
-			// conflict, or it ran first and the account was not queued yet.
+			// Every account is queued before the goroutines start, so the rename is
+			// refused with a conflict.
 			err := store.setLogin(id, fmt.Sprintf("user-%d@example.test", i), fmt.Sprintf("renamed-%d@example.test", i))
 			if err != nil && !errors.Is(err, page.ErrConflict) {
 				failures <- fmt.Errorf("setLogin %d: %w", i, err)
