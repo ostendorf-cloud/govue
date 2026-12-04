@@ -6,6 +6,7 @@ package page
 import (
 	"time"
 
+	"github.com/ostendorf-cloud/govue/mail"
 	"github.com/ostendorf-cloud/govue/ratelimit"
 )
 
@@ -22,11 +23,11 @@ const (
 
 	// mailLimiterBurst is the global ceiling of mails of the mail change per
 	// hour. The one key holds it, so the limiter tracks one key.
-	mailLimiterBurst = 50
+	mailLimiterBurst = mail.DefaultProcessSendsPerHour
 
 	// mailboxLimiterBurst is how many mails of the mail change one mailbox
 	// may get per hour.
-	mailboxLimiterBurst = 3
+	mailboxLimiterBurst = mail.DefaultAddressSends
 
 	// mailLimiterPer is the time over which both mail limiters refill.
 	mailLimiterPer = time.Hour
@@ -49,9 +50,11 @@ func DefaultAccountLimiter() *ratelimit.Limiter {
 }
 
 // DefaultMailLimiter returns the global ceiling of the mail change: 50 mails
-// per hour for the whole process, under one key. [New] uses it when
-// [Config.MailLimiter] is nil. The ceiling is per process, so several replicas
-// multiply it.
+// per hour, under one key, [mail.CeilingKey]. [New] uses it when
+// [Config.MailLimiter] is nil. The ceiling then belongs to the page alone: a
+// site that wants one ceiling for every flow that sends mail passes the
+// limiter of [mail.NewCeiling] instead. The ceiling is per process, so several
+// replicas multiply it.
 func DefaultMailLimiter() *ratelimit.Limiter {
 	return ratelimit.New(mailLimiterBurst, mailLimiterPer, 1)
 }

@@ -69,8 +69,10 @@ const (
 	// password key of [account.WrongPasswordKey].
 	emailRequestDomain = "govue/account/page/email-request/v1\x00"
 
-	// mailCeilingKey is the one key of the global ceiling.
-	mailCeilingKey = "email-change"
+	// mailCeilingKey is the one key of the global ceiling. It is the key every
+	// mail flow counts under, so a ceiling shared with another flow is one
+	// counter.
+	mailCeilingKey = mail.CeilingKey
 )
 
 // emailRequest is the body of [Handlers.Email].

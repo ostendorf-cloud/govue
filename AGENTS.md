@@ -172,8 +172,16 @@ repeated here.
   `Sender` is the interface consumers fake. `LoadConfig` reads `SMTP_HOST`, `SMTP_PORT`,
   `SMTP_USERNAME` or `SMTP_USERNAME_FILE` and `SMTP_PASSWORD` or `SMTP_PASSWORD_FILE`, a
   variable and its twin together are a startup error, the password is a `mail.Secret`, and the
-  environment never selects `Plain`. `*mail.Error` carries the reply for a
-  log, its `Error()` text never holds an address or the password. It imports `envconf` only.
+  environment never selects `Plain`. `mail.Limits` is the one set of mail limits and timeouts
+  (per address, per process per hour, per client, dial, send), with one default each, a range
+  check and `LoadLimits` over the `MAIL_` variables. `contact`, `optin` and `account/page` take
+  it as `Config.Limits`, an explicit limiter or timeout field wins, and `Config.WithLimits`
+  moves the SMTP timeouts to it. `Limits` holds no counter: `mail.NewCeiling(limits)` makes the
+  one process ceiling, and the app passes that limiter as `MailLimiter` to each flow, which all
+  count under `mail.CeilingKey`. A flow without it counts a ceiling of its own, so three flows
+  then allow three times `ProcessSendsPerHour`. `*mail.Error` carries the reply for a
+  log, its `Error()` text never holds an address or the password. It imports `envconf` and
+  `ratelimit` only.
   Its tests run the SMTP dialogue over `net.Pipe`, through `Config.DialContext`, with no socket.
 - `contact` is the stateless contact form: `Normalize` and `Validate` with the stable field codes
   `required`, `too_long`, `invalid_chars`, `non_ascii_email` and `invalid` (runes, not bytes), and

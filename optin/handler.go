@@ -51,7 +51,8 @@ const (
 	DefaultPendingTTL = 48 * time.Hour
 	// DefaultMaxSendsPerAddress bounds the confirmation mails of one
 	// pending period.
-	DefaultMaxSendsPerAddress = 3
+	// It is [mail.DefaultAddressSends], the one default of the mail limits.
+	DefaultMaxSendsPerAddress = mail.DefaultAddressSends
 	// DefaultResendInterval is the least time between two confirmation mails
 	// to one address.
 	DefaultResendInterval = 10 * time.Minute
@@ -59,17 +60,19 @@ const (
 	DefaultPurgeInterval = time.Hour
 	// DefaultMaxBodyBytes is the body cap of every route.
 	DefaultMaxBodyBytes int64 = 16 << 10
-	// DefaultSendTimeout bounds one send.
-	DefaultSendTimeout = 10 * time.Second
+	// DefaultSendTimeout bounds one send. It is [mail.DefaultSendTimeout].
+	DefaultSendTimeout = mail.DefaultSendTimeout
 	// MaxLimiterKeys bounds the keys of the limiters this package builds.
 	MaxLimiterKeys = 100_000
 
-	// DefaultClientBurst and DefaultClientPer are the requests of one client.
-	DefaultClientBurst = 5
-	DefaultClientPer   = 10 * time.Minute
+	// DefaultClientBurst and DefaultClientPer are the requests of one client,
+	// [mail.DefaultClientRequests] per [mail.DefaultClientWindow].
+	DefaultClientBurst = mail.DefaultClientRequests
+	DefaultClientPer   = mail.DefaultClientWindow
 	// DefaultMailBurst and DefaultMailPer are the confirmation mails of the
-	// whole process.
-	DefaultMailBurst = 50
+	// default ceiling of this handler, [mail.DefaultProcessSendsPerHour] per
+	// hour.
+	DefaultMailBurst = mail.DefaultProcessSendsPerHour
 	DefaultMailPer   = time.Hour
 	// DefaultChallengeBurst and DefaultChallengePer are the challenges of one
 	// client.
@@ -85,8 +88,9 @@ const (
 // token stays far below the header limit of the mail package.
 const maxURLBytes = 512
 
-// mailKey is the one key of the global mail limiter.
-const mailKey = "mail"
+// mailKey is the one key of the global mail limiter, shared with every other
+// flow that sends mail.
+const mailKey = mail.CeilingKey
 
 // warnEvery spaces the warning that the mail ceiling is reached.
 const warnEvery = time.Minute
@@ -168,13 +172,21 @@ type Config struct {
 	// panic is recovered and the mail is not sent.
 	Confirmation func(ConfirmationData) Content
 
+	// Limits is the shared set of mail limits. A zero field takes its
+	// default, see [mail.DefaultLimits]. It sets MaxSendsPerAddress, the
+	// Limiter, the MailLimiter and the SendTimeout below when those are not
+	// set themselves, and [New] refuses a value out of range. The challenge
+	// and confirm limiters and the ResendInterval keep their own defaults.
+	Limits mail.Limits
+
 	// PendingTTL is the life of an unconfirmed entry and its links. Zero
 	// means [DefaultPendingTTL].
 	PendingTTL time.Duration
 	// MaxSendsPerAddress bounds the confirmation mails to one mailbox per
 	// counting period, which is PendingTTL long. The mailbox is the one of
 	// [mail.MailboxKey], see the package doc for what is not folded. Zero
-	// means [DefaultMaxSendsPerAddress].
+	// means Limits.AddressSends, which defaults to
+	// [DefaultMaxSendsPerAddress].
 	MaxSendsPerAddress int
 	// ResendInterval is the least time between two confirmation mails to one
 	// mailbox. Zero means [DefaultResendInterval].
@@ -183,11 +195,15 @@ type Config struct {
 	// [DefaultPurgeInterval].
 	PurgeInterval time.Duration
 
-	// Limiter limits Request per client. Nil means 5 per 10 minutes.
+	// Limiter limits Request per client. Nil means Limits.ClientRequests per
+	// Limits.ClientWindow, 5 per 10 minutes.
 	Limiter *ratelimit.Limiter
 	// MailLimiter is the global ceiling. Every valid request takes a token
 	// before its state is known, so the ceiling tells nothing about one
-	// address. Nil means 50 per hour.
+	// address. Nil means a ceiling of this handler alone,
+	// Limits.ProcessSendsPerHour, 50 per hour. To share one ceiling with the
+	// other flows that send mail, pass the limiter of [mail.NewCeiling] here
+	// and to each of them: the handler counts under [mail.CeilingKey].
 	MailLimiter *ratelimit.Limiter
 	// ChallengeLimiter limits Challenge per client. Nil means 10 per 20
 	// seconds.
@@ -204,7 +220,8 @@ type Config struct {
 	Logger *slog.Logger
 	// MaxBodyBytes is the body cap. Zero means [DefaultMaxBodyBytes].
 	MaxBodyBytes int64
-	// SendTimeout bounds one send. Zero means [DefaultSendTimeout].
+	// SendTimeout bounds one send. Zero means Limits.SendTimeout, which
+	// defaults to [DefaultSendTimeout].
 	SendTimeout time.Duration
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
@@ -257,6 +274,8 @@ var ErrNotConfigured = errors.New("optin: not configured")
 // routes answer 503 until they are set. Everything else that is missing or
 // malformed is an error that names the field, never its value.
 func New(cfg Config) (*Handler, error) {
+	limitsErr := cfg.Limits.Validate()
+	limits := cfg.Limits.WithDefaults()
 	h := &Handler{
 		pow:            cfg.PoW,
 		sender:         cfg.Sender,
@@ -276,7 +295,7 @@ func New(cfg Config) (*Handler, error) {
 		clientIP:       cfg.ClientIP,
 		logger:         cfg.Logger,
 		maxBody:        cfg.MaxBodyBytes,
-		timeout:        orDuration(cfg.SendTimeout, DefaultSendTimeout),
+		timeout:        orDuration(cfg.SendTimeout, limits.SendTimeout),
 		now:            cfg.Now,
 		rand:           cfg.Rand,
 	}
@@ -305,18 +324,21 @@ func New(cfg Config) (*Handler, error) {
 	if h.maxSends < 0 || cfg.PendingTTL < 0 || cfg.ResendInterval < 0 || cfg.PurgeInterval < 0 || cfg.SendTimeout < 0 {
 		problems = append(problems, "durations and counts must not be negative")
 	}
+	if limitsErr != nil {
+		problems = append(problems, limitsErr.Error())
+	}
 	if len(problems) > 0 {
 		return nil, fmt.Errorf("optin: invalid config: %s", strings.Join(problems, "; "))
 	}
 
 	if h.maxSends == 0 {
-		h.maxSends = DefaultMaxSendsPerAddress
+		h.maxSends = limits.AddressSends
 	}
 	if h.clients == nil {
-		h.clients = ratelimit.New(DefaultClientBurst, DefaultClientPer, MaxLimiterKeys)
+		h.clients = ratelimit.New(limits.ClientRequests, limits.ClientWindow, MaxLimiterKeys)
 	}
 	if h.mails == nil {
-		h.mails = ratelimit.New(DefaultMailBurst, DefaultMailPer, 1)
+		h.mails = ratelimit.New(limits.ProcessSendsPerHour, DefaultMailPer, 1)
 	}
 	challenges := cfg.ChallengeLimiter
 	if challenges == nil {

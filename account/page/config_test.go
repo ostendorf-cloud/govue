@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ostendorf-cloud/govue/mail"
 )
 
 // faults splits the error of New into one line per fault.
@@ -71,6 +73,16 @@ func TestNewRefusesAConfigThatLacksAField(t *testing.T) {
 			name:  "sender without from",
 			setup: func(_ *testing.T, c *Config) { c.Sender = fakeSender{} },
 			want:  []string{"Config.From"},
+		},
+		{
+			name:  "negative mail limit",
+			setup: func(_ *testing.T, c *Config) { c.Limits = mail.Limits{AddressSends: -1} },
+			want:  []string{"Config.Limits"},
+		},
+		{
+			name:  "dial timeout above the send timeout",
+			setup: func(_ *testing.T, c *Config) { c.Limits = mail.Limits{DialTimeout: time.Minute} },
+			want:  []string{"Config.Limits"},
 		},
 
 		// Mail change: every field it needs, on its own and all together.

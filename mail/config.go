@@ -87,6 +87,12 @@ type Config struct {
 	Security Security
 	// Timeout bounds one whole Send. A context deadline can only shorten it.
 	Timeout time.Duration
+	// DialTimeout bounds the TCP connect inside Timeout. Zero means no
+	// bound of its own, so the dial may take the whole Timeout, as before.
+	// [Config.WithLimits] sets it from [Limits.DialTimeout]. A custom
+	// DialContext must leave a connection open after its context ends, as
+	// net.Dialer does.
+	DialTimeout time.Duration
 	// HeloName is the name sent in EHLO. It defaults to DefaultHeloName and
 	// never to the machine's host name, which would tell the server which
 	// pod sent the mail.
@@ -156,6 +162,9 @@ func (c Config) Validate() error {
 	}
 	if c.Timeout < minTimeout || c.Timeout > maxTimeout {
 		problems = append(problems, errors.New("timeout is out of range"))
+	}
+	if c.DialTimeout < 0 || c.DialTimeout > maxTimeout {
+		problems = append(problems, errors.New("dial timeout is out of range"))
 	}
 	if c.Security < StartTLS || c.Security > Plain {
 		problems = append(problems, errors.New("security is unknown"))

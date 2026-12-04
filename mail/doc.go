@@ -38,8 +38,48 @@
 //     aliases", https://support.google.com/mail/answer/12096.
 //
 // googlemail.com is not on the list, and neither is a Google Workspace domain
-// on its own name, where dots change the address. A provider joins the list
-// with a source for each rule it folds.
+// on its own name, where dots change the address. No other provider is
+// covered either: Outlook, Yahoo, iCloud, Fastmail and every domain with its
+// own mail server keep dots and "+tag" as typed, so their variants count as
+// separate mailboxes. For them the bound per inbox is the process ceiling, and
+// it is one bound for every flow only when the flows share one ceiling, see
+// NewCeiling. A provider joins the list with a source for each rule it folds.
+//
+// Limits is the one set of limits and timeouts of every flow that sends mail
+// (the packages contact, optin and account/page). A zero field is the
+// default, a value out of range is refused, and the limits are per process,
+// so several replicas multiply the budgets. LoadLimits reads one environment
+// variable per limit:
+//
+//	Limit                 Variable                      Default  Range
+//	AddressSends          MAIL_ADDRESS_SENDS            3        1 to 100
+//	ProcessSendsPerHour   MAIL_PROCESS_SENDS_PER_HOUR   50       1 to 100000
+//	ClientRequests        MAIL_CLIENT_REQUESTS          5        1 to 1000
+//	ClientWindow          MAIL_CLIENT_WINDOW            10m      1s to 24h
+//	DialTimeout           MAIL_DIAL_TIMEOUT             5s       1s to 1m
+//	SendTimeout           MAIL_SEND_TIMEOUT             10s      1s to 5m
+//
+// AddressSends counts per MailboxKey, over the period of the flow: the
+// waitlist counts over the pending period, the mail change of the account
+// page per hour. ClientRequests and ClientWindow are the per client budget of
+// a request that starts a mail. DialTimeout may not exceed SendTimeout. LoadLimits
+// returns every refused variable at once, by name and never with its value.
+//
+// An app adopts the set in five steps. Call LoadLimits once at startup. Pass
+// the result as Limits to contact.Config, optin.Config and account/page.Config.
+// Call NewCeiling once with it and pass the one limiter it returns as
+// MailLimiter to each of those configs. Call Config.WithLimits on the SMTP
+// config before NewSMTP, so the dial and send timeouts apply to the transport.
+// An explicit limiter or timeout field of a flow still wins over Limits, so an
+// app can move one flow at a time. LoadConfig does not read the MAIL_
+// variables.
+//
+// ProcessSendsPerHour is the size of the process ceiling. A Limits is a value
+// and holds no counter, so the counter is the limiter NewCeiling makes, and
+// the flows that take that one limiter spend one budget. Every flow counts
+// under CeilingKey, the one key of that limiter. A flow built without it
+// counts a ceiling of its own of the same size, so three flows then allow
+// three times the limit.
 //
 // SMTP connects to one submission server. By default it requires STARTTLS
 // (port 587) and refuses a server without it before any credential leaves.
