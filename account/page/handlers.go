@@ -273,7 +273,7 @@ func (h *Handlers) Info() http.Handler {
 			} else {
 				out.OIDC.Linked, err = h.link.links.Linked(r.Context(), id.ID)
 				if err != nil {
-					return api.Internal(fmt.Errorf("page: check for a linked identity: %w", err))
+					return api.Internal(typeCause("check for a linked identity", err))
 				}
 			}
 		}

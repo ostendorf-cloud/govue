@@ -6,7 +6,6 @@ package page
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/ostendorf-cloud/govue/account"
@@ -162,7 +161,7 @@ func (h *Handlers) serveOIDCUnlink(w http.ResponseWriter, r *http.Request) error
 		case errors.Is(err, ErrLastMethod):
 			return api.New(http.StatusConflict, CodeLastSignInMethod, messageLastMethod)
 		default:
-			return api.Internal(fmt.Errorf("page: unlink the identity: %w", err))
+			return api.Internal(typeCause("unlink the identity", err))
 		}
 	}
 
@@ -235,7 +234,7 @@ func (l *linkState) identityList(list []OIDCIdentity) []identityInfo {
 func (h *Handlers) identitiesOf(ctx context.Context, id account.Identity) ([]identityInfo, error) {
 	list, err := h.link.identities.Identities(ctx, id.ID)
 	if err != nil {
-		return nil, fmt.Errorf("page: list the linked identities: %w", err)
+		return nil, typeCause("list the linked identities", err)
 	}
 
 	return h.link.identityList(list), nil

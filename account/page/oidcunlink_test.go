@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/ostendorf-cloud/govue/account"
 	"github.com/ostendorf-cloud/govue/api"
+	"github.com/ostendorf-cloud/govue/logging"
 )
 
 const (
@@ -55,6 +57,29 @@ func withSet(t *testing.T) func(*Config) {
 		c.OIDC.Providers = newOIDCSet(t, map[string]string{"keycloak": issuerOne, "example-cloud": issuerTwo},
 			"keycloak", "example-cloud")
 	}
+}
+
+// withRequestLog gives the request a context logger that writes to logs. The
+// line of a failed request goes to that logger and not to the one of the
+// fixture, which only the handlers' own lines reach.
+func withRequestLog(logs *syncBuffer) func(*http.Request) {
+	return func(r *http.Request) {
+		logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		*r = *r.WithContext(logging.NewContext(r.Context(), logger))
+	}
+}
+
+// assertLoggedByType checks that the request log holds the failure line and
+// that the store error text, with its marker and its subject, is not in it.
+func assertLoggedByType(t *testing.T, logs *syncBuffer) {
+	t.Helper()
+
+	logged := logs.String()
+	if !strings.Contains(logged, "request failed") {
+		t.Fatalf("the request log has no failure line: %q", logged)
+	}
+
+	assertNoLeak(t, "the request log", logged)
 }
 
 func TestInfoListsTheIdentities(t *testing.T) {
@@ -174,14 +199,22 @@ func TestInfoListsTheIdentities(t *testing.T) {
 		t.Parallel()
 
 		fx := newUnlinkFixture(t)
-		fx.links.listErr = errors.New("marker-cause-text")
+		fx.links.listErr = errors.New("marker-cause-text " + linkSubject)
 
-		w := get(fx.h.Info())
+		reqLogs := &syncBuffer{}
+
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/info", nil)
+		withRequestLog(reqLogs)(r)
+
+		w := httptest.NewRecorder()
+		fx.h.Info().ServeHTTP(w, r)
+
 		if w.Code != http.StatusInternalServerError || codeOf(t, w) != api.CodeInternal {
 			t.Errorf("Info = %d %s, want 500 %s", w.Code, w.Body.String(), api.CodeInternal)
 		}
 
 		assertNoLeak(t, "the info answer", w.Body.String())
+		assertLoggedByType(t, reqLogs)
 	})
 }
 
@@ -488,12 +521,15 @@ func TestOIDCUnlink(t *testing.T) {
 		fx := newUnlinkFixture(t)
 		fx.links.unlinkErr = errors.New("marker-cause-text " + linkSubject)
 
-		w := fx.unlink("link-1", fixPassword)
+		reqLogs := &syncBuffer{}
+
+		w := fx.unlink("link-1", fixPassword, withRequestLog(reqLogs))
 		if w.Code != http.StatusInternalServerError || codeOf(t, w) != api.CodeInternal {
 			t.Errorf("unlink = %d %s, want 500 %s", w.Code, w.Body.String(), api.CodeInternal)
 		}
 
 		assertNoLeak(t, "the answer", w.Body.String())
+		assertLoggedByType(t, reqLogs)
 
 		if len(fx.changes.got()) != 0 {
 			t.Error("the changed callback ran for a failed unlink")
