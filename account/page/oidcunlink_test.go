@@ -216,6 +216,28 @@ func TestInfoListsTheIdentities(t *testing.T) {
 		assertNoLeak(t, "the info answer", w.Body.String())
 		assertLoggedByType(t, reqLogs)
 	})
+
+	t.Run("a failing Linked of a site without the identity interface is an opaque 500", func(t *testing.T) {
+		t.Parallel()
+
+		fx := newUnlinkFixture(t, func(c *Config) { c.OIDC.Identities = nil })
+		fx.links.linkedErr = errors.New("marker-cause-text " + linkSubject)
+
+		reqLogs := &syncBuffer{}
+
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/info", nil)
+		withRequestLog(reqLogs)(r)
+
+		w := httptest.NewRecorder()
+		fx.h.Info().ServeHTTP(w, r)
+
+		if w.Code != http.StatusInternalServerError || codeOf(t, w) != api.CodeInternal {
+			t.Errorf("Info = %d %s, want 500 %s", w.Code, w.Body.String(), api.CodeInternal)
+		}
+
+		assertNoLeak(t, "the info answer", w.Body.String())
+		assertLoggedByType(t, reqLogs)
+	})
 }
 
 func TestOIDCUnlink(t *testing.T) {
