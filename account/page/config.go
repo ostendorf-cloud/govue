@@ -161,6 +161,21 @@ type OIDCConfig struct {
 	Logins oidc.LoginStore
 	Links  OIDCLinks
 
+	// Identities turns the identity list and the unlink on: [Handlers.Info]
+	// returns the identities of the account and [Handlers.OIDCUnlink] removes
+	// one. It is usually the same value as Links. Nil: no list and no unlink,
+	// and the unlink route answers 404.
+	Identities OIDCIdentities
+
+	// Changed runs after an identity was linked or unlinked and the change
+	// stands, for an audit log. It gets the account id and what happened, never
+	// an issuer, a subject or a label. It runs under a deadline, a panic is
+	// recovered and a failure is logged by type only, so neither undoes the
+	// change. The link finish cannot tell a new link from one the account held
+	// already, so it calls Changed for both. Nil: none. The mail change and the
+	// deletion keep [Config.Changed] and have no part in this.
+	Changed func(ctx context.Context, accountID string, change OIDCChange) error
+
 	// Landing is a path on the site that the link flow returns to, with the
 	// query parameter link set to done or failed. It may carry a query of its
 	// own. Empty: /account.

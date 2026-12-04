@@ -195,6 +195,12 @@ type oidcInfo struct {
 	// page can show one button per provider. It is left out for a site with a
 	// single [OIDCConfig.Provider].
 	Providers []oidcProviderInfo `json:"providers,omitempty"`
+
+	// Unlink is true when the site turned the identity list and the unlink on
+	// with [OIDCConfig.Identities]. Identities are the links of the account
+	// then, with a handle, the provider name and its label and nothing else.
+	Unlink     bool           `json:"unlink"`
+	Identities []identityInfo `json:"identities,omitempty"`
 }
 
 // oidcProviderInfo is one provider of [oidcInfo]: the name the link start
@@ -222,6 +228,12 @@ type infoResponse struct {
 //
 // A control that is off reports false, and an account without a password hash
 // reports has_password false, so the page shows no control that needs one.
+//
+// With [OIDCConfig.Identities] the oidc part also says unlink true and lists
+// the identities of the account: a handle, the provider name and the label of
+// the provider. It holds no issuer, no subject and no address, so the answer
+// shows nothing the page does not show already. linked is true when the list
+// is not empty.
 func (h *Handlers) Info() http.Handler {
 	return h.route(http.MethodGet, func(w http.ResponseWriter, r *http.Request) error {
 		id, ok, err := h.current(r)
@@ -250,9 +262,19 @@ func (h *Handlers) Info() http.Handler {
 				out.OIDC.Providers = append(out.OIDC.Providers, oidcProviderInfo{Name: name, Label: h.link.set.Label(name)})
 			}
 
-			out.OIDC.Linked, err = h.link.links.Linked(r.Context(), id.ID)
-			if err != nil {
-				return api.Internal(fmt.Errorf("page: check for a linked identity: %w", err))
+			if h.link.identities != nil {
+				out.OIDC.Identities, err = h.identitiesOf(r.Context(), id)
+				if err != nil {
+					return api.Internal(err)
+				}
+
+				out.OIDC.Unlink = true
+				out.OIDC.Linked = len(out.OIDC.Identities) > 0
+			} else {
+				out.OIDC.Linked, err = h.link.links.Linked(r.Context(), id.ID)
+				if err != nil {
+					return api.Internal(fmt.Errorf("page: check for a linked identity: %w", err))
+				}
 			}
 		}
 

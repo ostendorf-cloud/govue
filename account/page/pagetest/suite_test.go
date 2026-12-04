@@ -23,6 +23,7 @@ import (
 	"github.com/ostendorf-cloud/govue/account/page"
 	"github.com/ostendorf-cloud/govue/account/page/pagetest"
 	"github.com/ostendorf-cloud/govue/mail"
+	"github.com/ostendorf-cloud/govue/oidc"
 )
 
 const (
@@ -64,6 +65,8 @@ type faults struct {
 	// endSessionsDoesNothing makes the site's end of the sessions a no-op that
 	// reports success.
 	endSessionsDoesNothing bool
+	// identity breaks a rule of the identity list and unlink.
+	identity identityFaults
 }
 
 // ledger is what a faultQueue remembers on the side: the accounts it queued by
@@ -213,6 +216,7 @@ type memorySite struct {
 	faults    faults
 	accounts  *accounttest.MemoryStore
 	svc       *account.Service
+	identity  *memoryIdentities
 
 	mu       sync.Mutex
 	logins   map[string]string
@@ -293,6 +297,7 @@ func newFaultySite(t *testing.T, f faults) pagetest.Site {
 		queue:     faultQueue{MemoryDeletions: deletions, f: f, led: newLedger()},
 		faults:    f,
 		accounts:  accounttest.NewMemoryStore(accounttest.MemoryConfig{}),
+		identity:  newMemoryIdentities(f.identity),
 		logins:    map[string]string{},
 		sessions:  map[string]string{},
 	}
@@ -328,6 +333,16 @@ func newFaultySite(t *testing.T, f faults) pagetest.Site {
 		t.Fatalf("NewService: %v", err)
 	}
 
+	provider, err := oidc.New(oidc.Config{
+		Issuer:       "https://issuer.example.test",
+		ClientID:     "fake-client",
+		ClientSecret: "fake-client-secret",
+		RedirectURL:  "https://app.example.test/callback",
+	})
+	if err != nil {
+		t.Fatalf("oidc.New: %v", err)
+	}
+
 	// The password path signs in through the guarded store, the passkey path
 	// through a lookup by id.
 	guard := guarded{MemoryStore: site.accounts, site: site}
@@ -353,7 +368,13 @@ func newFaultySite(t *testing.T, f faults) pagetest.Site {
 				return account.Identity{ID: id, Login: site.logins[id]}, true, nil
 			},
 			DeleteData: func(context.Context, string) error { return nil },
-			RevokeURL:  revokePage,
+			OIDC: &page.OIDCConfig{
+				Provider:   provider,
+				Logins:     loginStub{},
+				Links:      site.identity,
+				Identities: site.identity,
+			},
+			RevokeURL: revokePage,
 			Texts: page.Texts{
 				Deletion: func(_, link string, due time.Time) mail.Message {
 					return mail.Message{Subject: "deletion", Body: link + "\n" + due.UTC().Format(time.RFC3339)}
@@ -385,6 +406,28 @@ func newFaultySite(t *testing.T, f faults) pagetest.Site {
 			site.mu.Unlock()
 
 			return pagetest.Account{Identity: account.Identity{ID: rec.ID, Login: login}, Password: password}
+		},
+		NewPasswordlessAccount: func(t *testing.T) account.Identity {
+			t.Helper()
+
+			var raw [8]byte
+			if _, err := rand.Read(raw[:]); err != nil {
+				t.Fatalf("rand: %v", err)
+			}
+
+			login := "provider-" + hex.EncodeToString(raw[:]) + "@example.test"
+
+			rec, err := site.accounts.Create(t.Context(), account.Record{Login: login})
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+
+			site.mu.Lock()
+			site.logins[rec.ID] = login
+			site.mu.Unlock()
+			site.identity.markPasswordless(rec.ID)
+
+			return account.Identity{ID: rec.ID, Login: login}
 		},
 		SessionRequest: func(t *testing.T, id account.Identity) *http.Request {
 			t.Helper()
@@ -456,6 +499,10 @@ var brokenSites = []struct {
 	{"ClearDeletion ignores the claim", faults{clearIgnoresClaim: true}, "ClearDeletion/RefusesAClaimedAccount"},
 	{"ClearDeletion leaves the account queued", faults{clearKeepsQueue: true}, "DeleteRevoke/RestoresEveryPath"},
 	{"a queued account keeps a live session", faults{lookupIgnoresQueue: true, endSessionsDoesNothing: true}, "Delete/RepeatAnswers401"},
+	{"a handle is the subject", faults{identity: identityFaults{handleIsSubject: true}}, "OIDCIdentities/ListsTheLinksOfOneAccount"},
+	{"Unlink ignores the owner", faults{identity: identityFaults{unlinkIgnoresOwner: true}}, "OIDCIdentities/UnlinkRemovesOnlyItsOwnLink"},
+	{"Unlink ignores the last method", faults{identity: identityFaults{unlinkIgnoresLastMethod: true}}, "OIDCIdentities/UnlinkKeepsTheLastMethod"},
+	{"Unlink checks and removes in two steps", faults{identity: identityFaults{unlinkNotAtomic: true}}, "OIDCIdentities/ConcurrentUnlinksKeepOneMethod"},
 }
 
 // TestRun_faultHelper runs the suite on one broken site, named by the

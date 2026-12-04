@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -167,6 +168,25 @@ func (s *renamedLogins) loginOf(id string) (string, bool) {
 	login, ok := s.login[id]
 
 	return login, ok
+}
+
+// hasPassword reports whether the account holds a password hash. An unknown
+// account reports false, so a caller that guards the last sign in method fails
+// closed. It takes the lock of this store for the lookup of the alias only and
+// reads the record after it is released, and it never reaches the deletion
+// queue, so it adds no edge to the lock order of the queue.
+func (s *renamedLogins) hasPassword(ctx context.Context, id string) bool {
+	s.mu.Lock()
+	origin, ok := s.origin[id]
+	s.mu.Unlock()
+
+	if !ok {
+		return false
+	}
+
+	rec, err := s.MemoryStore.FindByLogin(ctx, origin)
+
+	return err == nil && rec.PasswordHash != ""
 }
 
 // loginTaken reports whether any account holds the login, the caller's own
@@ -349,6 +369,21 @@ func (a *app) buildAccountPage(service *account.Service, logins *renamedLogins) 
 			Logins:    a.loginCodec,
 			Links:     a.pageLinks,
 			Landing:   "/account",
+
+			// The list and the unlink. The same value is the adapter of both,
+			// so the check of the last sign in method and the removal run
+			// under one lock, see memoryLinks.Unlink.
+			Identities: a.pageLinks,
+
+			// The audit of a link and an unlink. It gets the account id and the
+			// kind of change, never an issuer, a subject or a label, and it
+			// runs after the change stands. A site writes its audit table here.
+			Changed: func(ctx context.Context, accountID string, change page.OIDCChange) error {
+				a.logger.LogAttrs(ctx, slog.LevelInfo, "audit: sign in method changed",
+					slog.String("account_id", accountID), slog.String("change", string(change)))
+
+				return nil
+			},
 		},
 
 		// The mail change. The sender is the in memory fake, like the contact
@@ -422,6 +457,10 @@ func (a *app) mountAccountPage(mux *http.ServeMux, route, checked func(http.Hand
 	// The link start checks no password, so the general chain is enough. The
 	// finish is the shared GET /login/callback, see loginCallback.
 	mux.Handle("POST "+accountPrefix+"/oidc/link", route(a.accountPage.OIDCLink()))
+	// The unlink checks the current password, so it takes the stricter chain.
+	// A passwordless account answers 403 like a wrong password, and the last
+	// sign in method of such an account stays.
+	mux.Handle("POST "+accountPrefix+"/oidc/unlink", checked(a.accountPage.OIDCUnlink()))
 	// The deletion checks the current password, so it takes the stricter chain.
 	// A repeat of the request answers 401, because the queued account has no
 	// session any more.
