@@ -147,6 +147,21 @@ const en: MessageTree = {
         link: 'Link provider',
         done: 'The provider is linked.',
         failed: 'Linking the provider failed. Nothing was changed.',
+        listLabel: 'Linked sign-in providers',
+        identityFallback: 'Linked identity',
+        unlink: 'Unlink',
+        unlinkNamed: 'Unlink {name}',
+        unlinkHint: 'Needed to unlink a provider.',
+        unlinkNeedsPassword:
+          'A provider can only be unlinked with a password. This account has none.',
+        unlinkDone: 'The provider is unlinked.',
+        dialogTitle: 'Unlink this provider?',
+        dialogMessage:
+          'You can no longer sign in with it. You can link it again later while you are signed in.',
+        unlinkConfirm: 'Unlink',
+        lastMethod: 'This is the only way to sign in to this account, so it cannot be unlinked.',
+        gone: 'This provider is not linked any more. The list was updated.',
+        unlinkRefused: 'The request was refused. Please reload the page and try again.',
       },
       delete: {
         title: 'Delete account',

@@ -148,6 +148,23 @@ const de: MessageTree = {
         link: 'Anbieter verknüpfen',
         done: 'Der Anbieter ist verknüpft.',
         failed: 'Das Verknüpfen des Anbieters ist fehlgeschlagen. Es wurde nichts geändert.',
+        listLabel: 'Verknüpfte Anmeldeanbieter',
+        identityFallback: 'Verknüpfte Identität',
+        unlink: 'Trennen',
+        unlinkNamed: '{name} trennen',
+        unlinkHint: 'Wird zum Trennen eines Anbieters gebraucht.',
+        unlinkNeedsPassword:
+          'Ein Anbieter lässt sich nur mit einem Passwort trennen. Dieses Konto hat keins.',
+        unlinkDone: 'Der Anbieter ist getrennt.',
+        dialogTitle: 'Diesen Anbieter trennen?',
+        dialogMessage:
+          'Du kannst dich danach nicht mehr damit anmelden. Du kannst ihn später wieder verknüpfen, solange du angemeldet bist.',
+        unlinkConfirm: 'Trennen',
+        lastMethod:
+          'Das ist die einzige Möglichkeit, dich bei diesem Konto anzumelden. Sie lässt sich nicht trennen.',
+        gone: 'Dieser Anbieter ist nicht mehr verknüpft. Die Liste wurde aktualisiert.',
+        unlinkRefused:
+          'Die Anfrage wurde abgelehnt. Bitte lade die Seite neu und versuche es erneut.',
       },
       delete: {
         title: 'Konto löschen',

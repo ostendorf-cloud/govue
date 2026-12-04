@@ -21,6 +21,7 @@ import {
   ownColourClasses,
   pinMode,
   resetThemeBetweenTests,
+  unlinkInfo,
   type Language,
 } from '../../example/accountPageTestKit'
 import GovueAccountView from './GovueAccountView.vue'
@@ -57,6 +58,12 @@ async function changePassword(user: User) {
   await user.type(form.getByLabelText(/^Current password/), FAKE_PASSWORD)
   await user.type(form.getByLabelText(/^New password/), 'a much longer new password')
   await user.click(form.getByRole('button', { name: 'Change password' }))
+}
+
+/** The provider section, which has a password field of its own. */
+function providerSection() {
+  const section = screen.getByRole('heading', { name: 'Sign-in provider' }).closest('section')
+  return within(section as HTMLElement)
 }
 
 async function askDeletion(user: User) {
@@ -195,6 +202,71 @@ describe('GovueAccountView', () => {
 
     expect(await screen.findByText('This account is linked to the provider.')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Link provider' })).not.toBeInTheDocument()
+  })
+
+  it('lists the identities, unlinks one and asks for the info again', async () => {
+    const user = userEvent.setup()
+    const { server } = setup({ serverOptions: { info: unlinkInfo() } })
+
+    expect(await screen.findByText('Keycloak')).toBeVisible()
+    expect(screen.getByText('Example Cloud')).toBeVisible()
+
+    await user.type(providerSection().getByLabelText(/^Current password/), FAKE_PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Unlink Keycloak' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('The provider is unlinked.')
+    await waitFor(() => expect(server.to('/info')).toHaveLength(2))
+    expect(server.to('/oidc/unlink')).toHaveLength(1)
+    expect(server.posts.at(-1)?.body).toEqual({
+      id: 'h-keycloak',
+      current_password: FAKE_PASSWORD,
+    })
+    expect(screen.queryByText('Keycloak')).not.toBeInTheDocument()
+    expect(screen.getByText('Example Cloud')).toBeVisible()
+    // The refresh shows no skeleton and keeps the status.
+    expect(screen.getByRole('status')).toHaveTextContent('The provider is unlinked.')
+  })
+
+  it('uses the unlink path override', async () => {
+    const user = userEvent.setup()
+    const { server } = setup({
+      props: { oidcUnlinkPath: '/profile/oidc/unlink' },
+      serverOptions: { info: unlinkInfo(), paths: { 'oidc/unlink': '/profile/oidc/unlink' } },
+    })
+
+    await screen.findByText('Keycloak')
+    await user.type(providerSection().getByLabelText(/^Current password/), FAKE_PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Unlink Keycloak' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Unlink' }),
+    )
+
+    await waitFor(() => expect(server.to('/profile/oidc/unlink')).toHaveLength(1))
+  })
+
+  it('shows the identities without a button for an account without a password', async () => {
+    setup({
+      serverOptions: { info: { ...unlinkInfo(), has_password: false } },
+    })
+
+    expect(await screen.findByText('Keycloak')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^Unlink/ })).not.toBeInTheDocument()
+    expect(
+      screen.getByText('A provider can only be unlinked with a password. This account has none.'),
+    ).toBeVisible()
+  })
+
+  it('shows the identities without a button when the info has no unlink flag', async () => {
+    setup({
+      serverOptions: {
+        info: { oidc: { enabled: true, linked: true, identities: unlinkInfo().oidc.identities } },
+      },
+    })
+
+    expect(await screen.findByText('Keycloak')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^Unlink/ })).not.toBeInTheDocument()
   })
 
   it('shows one short text and the provider section for an account without a password', async () => {

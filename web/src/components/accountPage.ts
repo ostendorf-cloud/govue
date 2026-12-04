@@ -114,6 +114,34 @@ export function localizeAccountError(
   return new ApiError({ ...base, message: t('govue.account.error.generic') })
 }
 
+/** The code of `POST oidc/unlink` for the last sign in method, page.CodeLastSignInMethod. */
+export const LAST_SIGN_IN_METHOD = 'last_sign_in_method'
+
+/**
+ * localizeUnlinkError is localizeAccountError for `POST oidc/unlink`, which has
+ * two answers of its own: the 409 for the last sign in method and the 404 for
+ * a link that is gone. Both get a text that says what to do. Every other
+ * failure is the shared one, and a 403 that is no wrong password is a refused
+ * request.
+ */
+export function localizeUnlinkError(caught: unknown, t: Translate): ApiError {
+  if (caught instanceof ApiError) {
+    const base = {
+      code: caught.code,
+      status: caught.status,
+      requestId: caught.requestId,
+      retryAfter: caught.retryAfter,
+    }
+    if (caught.code === LAST_SIGN_IN_METHOD) {
+      return new ApiError({ ...base, message: t('govue.account.oidc.lastMethod') })
+    }
+    if (caught.code === ErrorCode.notFound) {
+      return new ApiError({ ...base, message: t('govue.account.oidc.gone') })
+    }
+  }
+  return localizeAccountError(caught, t, 'govue.account.oidc.unlinkRefused')
+}
+
 /**
  * takeLinkToken reads the token out of the address of a link from a mail and
  * removes it from the address bar with `history.replaceState`, so neither the

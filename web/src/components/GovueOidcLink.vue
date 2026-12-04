@@ -2,15 +2,27 @@
 // Copyright 2026 Simon Ostendorf
 // SPDX-License-Identifier: Apache-2.0
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-import type { OidcLinkResult, OidcProvider } from '../api/account'
+import type { OidcIdentity, OidcLinkResult, OidcProvider } from '../api/account'
 import type { ApiClient } from '../api/client'
+import { ApiError, ErrorCode } from '../api/errors'
+import { useForm } from '../composables/useForm'
 import { useGovueText } from '../i18n/plugin'
 import { isBearerClient } from '../composables/usePasskey'
-import { type LinkOutcome, localizeAccountError, providerUrl, readLinkOutcome } from './accountPage'
+import { requiredErrors } from './accountForm'
+import {
+  type LinkOutcome,
+  localizeAccountError,
+  localizeUnlinkError,
+  providerUrl,
+  readLinkOutcome,
+} from './accountPage'
 import GovueButton from './GovueButton.vue'
 import GovueCard from './GovueCard.vue'
+import GovueConfirmDialog from './GovueConfirmDialog.vue'
+import GovueField from './GovueField.vue'
+import GovueInput from './GovueInput.vue'
 import type { HeadingLevel } from './headingLevel'
 
 const props = withDefaults(
@@ -33,6 +45,21 @@ const props = withDefaults(
      * an empty one, the section has the single button and posts `{}`.
      */
     providers?: OidcProvider[]
+    /**
+     * The linked identities, `oidc.identities` of the info answer. The list
+     * names each one by its provider and shows nothing else of it.
+     */
+    identities?: OidcIdentity[]
+    /** The site offers the unlink, `oidc.unlink` of the info answer. */
+    unlink?: boolean
+    /**
+     * The account has a password, `has_password` of the info answer. The
+     * unlink asks for it, so an account without one sees a text instead of
+     * the buttons. The default is false: the safe reading of a missing flag.
+     */
+    hasPassword?: boolean
+    /** The unlink route, relative to the client's base URL. */
+    unlinkPath?: string
     /** Where the browser goes. The default is `location.assign`. A single
      *  page app with its own router passes its own. */
     navigate?: (url: string) => void
@@ -44,13 +71,98 @@ const props = withDefaults(
     enabled: true,
     linked: false,
     providers: undefined,
+    identities: undefined,
+    unlink: false,
+    hasPassword: false,
+    unlinkPath: '/account/oidc/unlink',
     navigate: undefined,
     disabled: false,
     headingLevel: 2,
   },
 )
 
+const emit = defineEmits<{
+  /** The server removed a link, or said it was gone already. The info answer
+   *  is stale: a page may ask for it again. */
+  unlinked: []
+}>()
+
 const { t } = useGovueText()
+
+// The list is the prop's, minus what this section unlinked since. A new answer
+// of the page replaces it.
+const items = ref<OidcIdentity[]>([...(props.identities ?? [])])
+watch(
+  () => props.identities,
+  (next) => {
+    items.value = [...(next ?? [])]
+  },
+)
+
+// With the unlink on, the list is the truth: removing the last link has to
+// show "not linked" without a new info answer.
+const isLinked = computed(() => (props.unlink ? items.value.length > 0 : props.linked))
+
+/** The name of an identity: its provider's label, never anything of the
+ *  identity itself. Two of one provider get a number, so a person can tell
+ *  the buttons apart. */
+function nameOf(item: OidcIdentity): string {
+  const base = item.label || item.provider || t('govue.account.oidc.identityFallback')
+  const same = items.value.filter(
+    (o) => (o.label || o.provider || '') === (item.label || item.provider || ''),
+  )
+  return same.length > 1 ? `${base} (${same.indexOf(item) + 1})` : base
+}
+
+const canUnlink = computed(() => props.unlink && props.hasPassword && items.value.length > 0)
+const needsPassword = computed(() => props.unlink && !props.hasPassword && items.value.length > 0)
+
+const asking = ref(false)
+const target = ref<OidcIdentity>()
+const unlinkedDone = ref(false)
+
+const form = useForm({
+  initial: { current_password: '' },
+  validate: (values) => requiredErrors(values, ['current_password'], t),
+  submit: async (values) => {
+    const picked = target.value
+    if (!picked) {
+      return
+    }
+    try {
+      await props.client.post(props.unlinkPath, {
+        id: picked.id,
+        current_password: values.current_password,
+      })
+    } catch (caught) {
+      // A link that is gone is gone: the list drops it and the person is told.
+      if (caught instanceof ApiError && caught.code === ErrorCode.notFound) {
+        items.value = items.value.filter((o) => o.id !== picked.id)
+        emit('unlinked')
+      }
+      throw localizeUnlinkError(caught, t)
+    } finally {
+      asking.value = false
+    }
+    items.value = items.value.filter((o) => o.id !== picked.id)
+    form.values.current_password = ''
+    unlinkedDone.value = true
+    emit('unlinked')
+  },
+})
+
+const { values, submitting, problem: unlinkProblem, requestId: unlinkRequestId } = form
+
+/** The password is checked first, so the question is never asked for nothing.
+ *  The dialog's confirm is what sends the request. */
+function ask(item: OidcIdentity): void {
+  unlinkedDone.value = false
+  form.blur('current_password')
+  if (!form.errors.value.current_password) {
+    target.value = item
+    asking.value = true
+  }
+}
 
 const visible = computed(() => props.enabled && !isBearerClient(props.client))
 
@@ -125,9 +237,63 @@ async function link(provider?: string): Promise<void> {
         {{ t('govue.account.oidc.failed') }}
       </p>
 
-      <p class="text-base text-text">
-        {{ linked ? t('govue.account.oidc.linked') : t('govue.account.oidc.unlinked') }}
+      <p v-if="unlinkedDone" role="status" class="text-sm text-text">
+        {{ t('govue.account.oidc.unlinkDone') }}
       </p>
+
+      <p class="text-base text-text">
+        {{ isLinked ? t('govue.account.oidc.linked') : t('govue.account.oidc.unlinked') }}
+      </p>
+
+      <ul
+        v-if="items.length > 0"
+        class="flex flex-col gap-2"
+        :aria-label="t('govue.account.oidc.listLabel')"
+      >
+        <li
+          v-for="item in items"
+          :key="item.id"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-md bg-bg-subtle px-3 py-2"
+        >
+          <span class="text-base font-semibold text-text">{{ nameOf(item) }}</span>
+          <GovueButton
+            v-if="canUnlink"
+            variant="secondary"
+            :disabled="disabled || submitting"
+            :aria-label="t('govue.account.oidc.unlinkNamed', { name: nameOf(item) })"
+            @click="ask(item)"
+          >
+            {{ t('govue.account.oidc.unlink') }}
+          </GovueButton>
+        </li>
+      </ul>
+
+      <p v-if="needsPassword" class="text-sm text-text-muted">
+        {{ t('govue.account.oidc.unlinkNeedsPassword') }}
+      </p>
+
+      <GovueField
+        v-if="canUnlink"
+        :label="t('govue.account.field.currentPassword')"
+        :hint="t('govue.account.oidc.unlinkHint')"
+        :error="form.errorOf('current_password')"
+        required
+        :disabled="disabled || submitting"
+      >
+        <GovueInput
+          v-model="values.current_password"
+          type="password"
+          autocomplete="current-password"
+          @blur="form.blur('current_password')"
+        />
+      </GovueField>
+
+      <div v-if="unlinkProblem" role="alert" class="flex flex-col gap-1 text-sm text-danger-text">
+        <p>{{ unlinkProblem }}</p>
+        <p v-if="unlinkRequestId" class="text-text-muted">
+          {{ t('govue.error.requestId') }}: <code class="font-mono">{{ unlinkRequestId }}</code>
+        </p>
+      </div>
 
       <div v-if="problem" role="alert" class="flex flex-col gap-1 text-sm text-danger-text">
         <p>{{ problem }}</p>
@@ -136,11 +302,8 @@ async function link(provider?: string): Promise<void> {
         </p>
       </div>
 
-      <!--
-        There is no unlink route, so a linked account with the one provider has
-        nothing to press. With a list the server accepts any identity that no
-        other account holds, so the buttons stay.
-      -->
+      <!-- With a list the server accepts any identity that no other account
+           holds, so the link buttons stay for a linked account. -->
       <div v-if="providers && providers.length > 0" class="flex flex-wrap gap-3">
         <GovueButton
           v-for="provider in providers"
@@ -153,11 +316,21 @@ async function link(provider?: string): Promise<void> {
           {{ provider.label }}
         </GovueButton>
       </div>
-      <div v-else-if="!linked">
+      <div v-else-if="!isLinked">
         <GovueButton variant="primary" :disabled="disabled" :loading="busy" @click="link()">
           {{ t('govue.account.oidc.link') }}
         </GovueButton>
       </div>
     </div>
+
+    <GovueConfirmDialog
+      v-model:open="asking"
+      :title="t('govue.account.oidc.dialogTitle')"
+      :message="t('govue.account.oidc.dialogMessage')"
+      :subject="target ? nameOf(target) : ''"
+      :confirm-label="t('govue.account.oidc.unlinkConfirm')"
+      :loading="submitting"
+      @confirm="form.handleSubmit()"
+    />
   </GovueCard>
 </template>

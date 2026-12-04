@@ -22,6 +22,24 @@ export function clientFor(
   return createClient({ fetch: server.fetch, ...options })
 }
 
+/**
+ * The identities of an account with two links, as `oidc.identities` of the
+ * info answer has them: an opaque handle and the provider's name and label.
+ */
+export const TWO_IDENTITIES = [
+  { id: 'h-keycloak', provider: 'keycloak', label: 'Keycloak' },
+  { id: 'h-cloud', provider: 'example-cloud', label: 'Example Cloud' },
+]
+
+/** The `info` option of a server whose account can unlink. */
+export function unlinkInfo(
+  identities: Array<{ id: string; provider?: string; label?: string }> = TWO_IDENTITIES,
+) {
+  return {
+    oidc: { enabled: true, linked: identities.length > 0, unlink: true, identities },
+  }
+}
+
 export type Language = 'en' | 'de' | 'de-formal'
 
 /** The mount option that installs the language layer in a language. */

@@ -40,8 +40,28 @@ export interface AccountInfo {
   email: boolean
   /** The account deletion is on. */
   delete: boolean
-  oidc: { enabled: boolean; linked: boolean; providers?: OidcProvider[] }
+  oidc: {
+    enabled: boolean
+    linked: boolean
+    providers?: OidcProvider[]
+    /** The site turned the identity list and the unlink on. */
+    unlink?: boolean
+    identities?: OidcIdentity[]
+  }
   [field: string]: unknown
+}
+
+/**
+ * One linked identity of the account, as `oidc.identities` of the info answer
+ * names it. `id` is an opaque handle that `POST oidc/unlink` takes, it says
+ * nothing about the identity. `provider` and `label` name the provider and
+ * are empty when the site no longer has it. The issuer, the subject and the
+ * mail address of the identity never reach the page.
+ */
+export interface OidcIdentity {
+  id: string
+  provider?: string
+  label?: string
 }
 
 /**
