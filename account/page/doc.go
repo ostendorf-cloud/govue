@@ -58,6 +58,33 @@
 // shows one button per provider. The issuer comes from the verified token, so
 // the same subject at two providers is two identities.
 //
+// # The identity list and the unlink
+//
+// A site that implements [OIDCIdentities], usually on the value it passes as
+// [OIDCConfig.Links], sets [OIDCConfig.Identities]. That is an explicit field
+// and no type assertion on Links, so a wrapped store never changes behaviour
+// by accident. The info answer then carries oidc.unlink and oidc.identities,
+// a list of id, provider and label. The id is the opaque handle of the site.
+// The label is the provider name the site shows, never a subject, an issuer
+// or an address, and an identity of an issuer the page does not know has an
+// empty name.
+//
+// [Handlers.OIDCUnlink] removes one identity. It needs a cookie session, the
+// CSRF chain of the site and the current password, and it refuses a bearer
+// client with 403. A password that is wrong, or that the account does not
+// have, gets the same 403 and spends a token of the wrong password budget.
+// Signing in again through the provider as the proof for an account without
+// a password is not covered here and is a follow up. An unknown handle, or one
+// of another account, is 404. The last sign in method of an account without a
+// password hash is refused with 409 and [CodeLastSignInMethod]. The adapter
+// must make that check and the removal one atomic step, see
+// [OIDCIdentities.Unlink], and [pagetest] runs a concurrent test for it.
+//
+// [OIDCConfig.Changed] is the audit hook. It gets the account id and
+// [OIDCLinked] or [OIDCUnlinked] after the change stands, and nothing else.
+// The link finish calls it for a repeat of an identity the account held
+// already as well.
+//
 // # Registration through a provider
 //
 // A first sign in through a provider has no local account yet. [OIDCRegistrar]

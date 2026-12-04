@@ -5,8 +5,11 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/ostendorf-cloud/govue/account"
@@ -55,16 +58,28 @@ type memoryLinks struct {
 	mu       sync.Mutex
 	owner    map[identity]string
 	accounts map[string]bool
+
+	// handles holds the opaque handle of each link, the one value the account
+	// page sees of it. It is random, so it says nothing about the subject.
+	handles map[identity]string
 }
 
-var _ page.OIDCAccounts = (*memoryLinks)(nil)
+var (
+	_ page.OIDCAccounts   = (*memoryLinks)(nil)
+	_ page.OIDCIdentities = (*memoryLinks)(nil)
+)
 
 // identity is what the provider vouches for: the pair of issuer and subject.
 // A mail address is never part of it.
 type identity struct{ issuer, subject string }
 
 func newMemoryLinks(logins *renamedLogins) *memoryLinks {
-	m := &memoryLinks{logins: logins, owner: map[identity]string{}, accounts: map[string]bool{}}
+	m := &memoryLinks{
+		logins:   logins,
+		owner:    map[identity]string{},
+		accounts: map[string]bool{},
+		handles:  map[identity]string{},
+	}
 	if logins != nil {
 		logins.removed = m.dropAccount
 	}
@@ -81,10 +96,19 @@ func (m *memoryLinks) dropAccount(id string) {
 	for key, owner := range m.owner {
 		if owner == id {
 			delete(m.owner, key)
+			delete(m.handles, key)
 		}
 	}
 
 	delete(m.accounts, id)
+}
+
+// add records the link of an identity to an account with a new handle. The
+// caller holds m.mu.
+func (m *memoryLinks) add(key identity, id string) {
+	m.owner[key] = id
+	m.handles[key] = rand.Text()
+	m.accounts[id] = true
 }
 
 // AccountOf returns the account that holds the identity. An account that waits
@@ -121,8 +145,7 @@ func (m *memoryLinks) Register(ctx context.Context, rec account.Record, issuer, 
 		return account.Record{}, fmt.Errorf("example: create the account: %w", err)
 	}
 
-	m.owner[key] = created.ID
-	m.accounts[created.ID] = true
+	m.add(key, created.ID)
 
 	return created, nil
 }
@@ -146,10 +169,77 @@ func (m *memoryLinks) Link(_ context.Context, id, issuer, subject string) (bool,
 		return held == id, nil
 	}
 
-	m.owner[key] = id
-	m.accounts[id] = true
+	m.add(key, id)
 
 	return true, nil
+}
+
+// Identities lists the links of the account, each with its handle and issuer.
+// The order is by handle, so two calls without a change answer alike.
+func (m *memoryLinks) Identities(_ context.Context, id string) ([]page.OIDCIdentity, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	out := []page.OIDCIdentity{}
+
+	for key, owner := range m.owner {
+		if owner == id {
+			out = append(out, page.OIDCIdentity{ID: m.handles[key], Issuer: key.issuer})
+		}
+	}
+
+	slices.SortFunc(out, func(a, b page.OIDCIdentity) int { return strings.Compare(a.ID, b.ID) })
+
+	return out, nil
+}
+
+// Unlink removes the link the handle names from the account. The check of the
+// last sign in method and the removal run under one hold of the lock, so two
+// unlinks of the last two links of an account without a password cannot both
+// stand. The password is read under the same hold, in the order the links
+// first, then the logins, like Register. A product does this in one
+// transaction, with the account row locked.
+//
+// An unknown handle and the handle of another account are one answer,
+// page.ErrNotFound.
+func (m *memoryLinks) Unlink(ctx context.Context, id, handle string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var (
+		target identity
+		found  bool
+		held   int
+	)
+
+	for key, owner := range m.owner {
+		if owner != id {
+			continue
+		}
+
+		held++
+
+		if m.handles[key] == handle {
+			target, found = key, true
+		}
+	}
+
+	if !found {
+		return page.ErrNotFound
+	}
+
+	if held == 1 && (m.logins == nil || !m.logins.hasPassword(ctx, id)) {
+		return page.ErrLastMethod
+	}
+
+	delete(m.owner, target)
+	delete(m.handles, target)
+
+	if held == 1 {
+		delete(m.accounts, id)
+	}
+
+	return nil
 }
 
 // loginCallback is the callback route of the provider called name. The signed

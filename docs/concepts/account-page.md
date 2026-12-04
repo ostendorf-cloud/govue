@@ -54,7 +54,8 @@ now.
 ## Non goals
 
 - Deleting the site's own data. The site removes it in `DeleteData`, and govue never reaches it.
-- Unlinking an OIDC identity.
+- Unlinking for an account without a password, which would need a sign in through the provider
+  as the proof. The unlink of the list below always asks for the current password.
 - Registration and login pages. `GovueSignupForm` and `GovueLoginForm` stay as they are.
 - Passkey management and TOTP re-enrolment. The view leaves a slot for them.
 - A TOTP code for the mail change or the deletion. Not in this round.
@@ -100,6 +101,7 @@ now.
 | `POST email` | Starts a mail change, always 202 |
 | `POST email/confirm` | Takes the token from the mail link, changes the login, needs no session |
 | `POST oidc/link` | Answers `{"redirect": provider url}` for a signed in account |
+| `POST oidc/unlink` | Takes `{id, current_password}`, removes one linked identity, 204. Needs `OIDCConfig.Identities` |
 | `POST delete` | Queues the deletion of the signed in account after the current password |
 | `POST delete/revoke` | Takes the notice token, cancels the deletion, ends sessions. No session |
 
@@ -109,8 +111,13 @@ now.
   and `POST oidc/link` takes `{"provider": "<name>"}`. The routes are `/login/<name>` and
   `/login/<name>/callback`, the variables `OIDC_PROVIDERS` and `OIDC_<NAME>_*`, see the README.
   The login cookie carries the provider name, and a callback refuses the login of another
-  provider before it checks the state. `linked` stays one boolean. Unlinking and a list of the
-  linked identities stay out of scope.
+  provider before it checks the state. `linked` stays one boolean.
+- With `OIDCConfig.Identities` set, `oidc` adds `unlink: true` and `identities`, a list of
+  `{id, provider, label}`. The `id` is the site's opaque handle, the label the provider name, and
+  neither holds an issuer, a subject or an address. The unlink needs the cookie session, CSRF, the
+  current password and no bearer client. A wrong password and a missing one are the same 403, an
+  unknown handle is 404 and the last sign in method of a passwordless account is 409
+  `last_sign_in_method`. "The identity list and the unlink" in `govue.md` has the reasoning.
 - The finish of a link is the site's OIDC callback, an `oidc.Handlers` value whose
   `StartSession` links the identity instead of starting a session. wishlist does this today.
   The callback tells a link from a sign in by an additive field of `oidc.Login`, see below.
@@ -731,7 +738,7 @@ removed, err := page.RunDeletions(ctx, page.JobConfig{Store: s, DeleteData: f})
 - `GET info` answers `oidc.enabled`, true only when the site passed the OIDC config, and
   `oidc.linked` for this account. It is not a build flag and not a page decision.
 - The control renders nothing when disabled and shows the linked state instead of a button
-  when linked. Without unlinking, that state is final.
+  when linked. Without the identity list, that state is final.
 - A link never matches or merges by the provider's mail address. The identity is the pair of
   issuer and subject: `OIDCLinks.Link(ctx, id, issuer, subject)` takes both, and the page passes
   `Provider.Issuer()`. `Linked(ctx, id)` needs no issuer, since the site holds one provider.

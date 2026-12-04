@@ -124,7 +124,7 @@ describe('GovueOidcLink', () => {
     expect(server.requests[0].body).toEqual({})
   })
 
-  it('has no button for a linked account, since no route unlinks', () => {
+  it('has no button for a linked account without the unlink', () => {
     setup({ props: { linked: true } })
 
     expect(screen.getByText('This account is linked to the provider.')).toBeVisible()

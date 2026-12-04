@@ -47,6 +47,11 @@ type linkState struct {
 	logins   oidc.LoginStore
 	links    OIDCLinks
 
+	// identities and changed are the optional list and unlink and the audit
+	// callback of [OIDCConfig].
+	identities OIDCIdentities
+	changed    func(ctx context.Context, accountID string, change OIDCChange) error
+
 	// done and failed are the landing addresses of the two outcomes.
 	done   string
 	failed string
@@ -87,6 +92,9 @@ func newLinkState(h *Handlers, cfg *OIDCConfig) (*linkState, error) {
 		links:    cfg.Links,
 		done:     landingURL(cfg.Landing, linkDone),
 		failed:   landingURL(cfg.Landing, linkFailed),
+
+		identities: cfg.Identities,
+		changed:    cfg.Changed,
 	}
 
 	if cfg.Providers.Len() > 0 {
@@ -329,6 +337,8 @@ func (h *Handlers) linkSession(ctx context.Context, w http.ResponseWriter, r *ht
 	if !linked {
 		return errLinkTaken
 	}
+
+	h.notifyOIDC(ctx, current.ID, OIDCLinked)
 
 	return nil
 }

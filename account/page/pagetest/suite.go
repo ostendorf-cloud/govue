@@ -56,6 +56,24 @@
 // [page.Config.DeleteData], since the deletion is off there. The store checks
 // do not depend on it.
 //
+// A site that sets [page.OIDCConfig.Identities] also runs the checks of the
+// identity list and unlink, which call the adapter and not the handlers:
+//
+//   - [page.OIDCIdentities.Identities] lists the links of one account, each
+//     with a handle of its own that does not hold the subject
+//   - [page.OIDCIdentities.Unlink] removes only the link its handle names and
+//     answers [page.ErrNotFound] for an unknown handle and for the handle of
+//     another account
+//   - [page.OIDCIdentities.Unlink] answers [page.ErrLastMethod] for the last
+//     link of an account without a password hash, and lets an account with a
+//     password remove its last link
+//   - two unlinks that race for the last two methods of an account without a
+//     password never both stand
+//
+// The last two need [Site.NewPasswordlessAccount] and are skipped without it.
+// The race check is only as strong as the race detector, so run the suite with
+// -race.
+//
 // The account ids and logins it uses come from [Site.NewAccount]. The store
 // may be fresh for every check or shared: no check reads an account of
 // another.
@@ -120,6 +138,12 @@ type Site struct {
 	// lookup of [page.Config.CurrentIdentity] needs no entry: the suite checks
 	// it through the old session.
 	SignIn []SignInPath
+
+	// NewPasswordlessAccount creates an account with no password hash, as one
+	// that signed up through a provider, in the store behind Config. It is
+	// optional. The checks of the last sign in method need it and are skipped
+	// without it.
+	NewPasswordlessAccount func(t *testing.T) account.Identity
 }
 
 // Harness describes the site under test.
@@ -153,6 +177,7 @@ func Run(t *testing.T, h Harness) {
 		{"CurrentIdentity/RefusesAQueuedAccount", checkSessionLookup},
 		{"DeleteAccount/ActsOnlyOnQueuedAndDue", checkDeleteAccount},
 	}
+	checks = append(checks, identityChecks...)
 
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) {

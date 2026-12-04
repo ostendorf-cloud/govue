@@ -15,6 +15,12 @@
  * - `POST email/confirm` and `POST delete/revoke` take `{token}` and need no
  *   session. A token works once, and every other is `token_invalid`.
  * - `POST oidc/link` answers `{redirect}`.
+ * - `POST oidc/unlink` is page.Handlers.OIDCUnlink: it takes `{id,
+ *   current_password}`, answers 404 `not_found` when the info answer has no
+ *   `oidc.unlink`, 403 `invalid_credentials` for a wrong password and for an
+ *   account without one, 404 for an unknown id and 204 after it removed the
+ *   link from `oidc.identities`. The 409 `last_sign_in_method` needs a race
+ *   the 403 shadows, so a test makes it with `refuseNext`.
  * - `POST delete` queues the deletion: 200 with `due` and `sessions_ended`.
  *
  * Every route but the two with a token answers 401 once the session has
@@ -57,6 +63,7 @@ const ROUTES = [
   'email/confirm',
   'email',
   'oidc/link',
+  'oidc/unlink',
   'delete/revoke',
   'delete',
 ] as const
@@ -189,6 +196,8 @@ export class FakeAccountServer {
         return this.session(() => this.requestEmail(body))
       case 'oidc/link':
         return this.session(() => json(200, { redirect: this.redirect }))
+      case 'oidc/unlink':
+        return this.session(() => this.unlinkIdentity(body))
       case 'delete':
         return this.session(() => this.queueDeletion(body))
       case 'email/confirm':
@@ -262,6 +271,30 @@ export class FakeAccountServer {
     }
     this.pendingLogin = fields.new_email
     return new Response(null, { status: 202 })
+  }
+
+  private unlinkIdentity(body: unknown): Response {
+    if (this.info.oidc.unlink !== true) {
+      return accountRefusal(404, 'not_found')
+    }
+    const fields = this.strict(body, ['id', 'current_password'])
+    if (fields instanceof Response) {
+      return fields
+    }
+    // The same answer for a wrong password and for no password at all.
+    if (!this.info.has_password || fields.current_password !== this.password) {
+      return accountRefusal(403, 'invalid_credentials')
+    }
+    const list = this.info.oidc.identities ?? []
+    if (!list.some((item) => item.id === fields.id)) {
+      return accountRefusal(404, 'not_found')
+    }
+    const rest = list.filter((item) => item.id !== fields.id)
+    this.info = {
+      ...this.info,
+      oidc: { ...this.info.oidc, identities: rest, linked: rest.length > 0 },
+    }
+    return new Response(null, { status: 204 })
   }
 
   private queueDeletion(body: unknown): Response {

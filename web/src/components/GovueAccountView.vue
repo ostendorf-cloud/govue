@@ -31,6 +31,7 @@ const props = withDefaults(
     passwordPath?: string
     emailPath?: string
     oidcPath?: string
+    oidcUnlinkPath?: string
     deletePath?: string
     /** The grace period named in the deletion question, in days. It has to
      *  equal the server's `Config.DeleteGrace`. */
@@ -45,6 +46,7 @@ const props = withDefaults(
     passwordPath: undefined,
     emailPath: undefined,
     oidcPath: undefined,
+    oidcUnlinkPath: undefined,
     deletePath: undefined,
     graceDays: undefined,
     navigate: undefined,
@@ -78,6 +80,17 @@ async function load(): Promise<void> {
     failure.value = { message: error.message, requestId: error.requestId }
   } finally {
     loading.value = false
+  }
+}
+
+/** Asks for the info again without the skeleton, after a change the section
+ *  made itself. A failure keeps what the page shows: the section is right
+ *  already, and the next load says the rest. */
+async function refresh(): Promise<void> {
+  try {
+    info.value = await props.client.get<AccountInfo>(props.infoPath)
+  } catch {
+    // Nothing to add: the section has the answer of its own request.
   }
 }
 
@@ -157,8 +170,13 @@ function paths(value: string | undefined): { path?: string } {
         :enabled="info.oidc?.enabled === true"
         :linked="info.oidc?.linked === true"
         :providers="info.oidc?.providers"
+        :identities="info.oidc?.identities"
+        :unlink="info.oidc?.unlink === true"
+        :has-password="withPassword"
+        :unlink-path="oidcUnlinkPath"
         :navigate="navigate"
         :heading-level="headingLevel"
+        @unlinked="refresh"
       />
 
       <GovueDeleteForm

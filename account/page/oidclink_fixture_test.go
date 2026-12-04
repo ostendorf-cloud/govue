@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -164,13 +165,25 @@ type memLinks struct {
 	owner map[string]string
 	calls []linkCall
 
+	// handles gives every held identity its handle, see [OIDCIdentity.ID].
+	handles map[string]string
+	issued  int
+	// passwordless is the set of accounts without a password hash, which the
+	// atomic step of Unlink reads under the lock of the links.
+	passwordless map[string]bool
+	unlinks      []string
+
 	linkErr   error
 	linkedErr error
+	listErr   error
+	unlinkErr error
 }
 
 type linkCall struct{ id, issuer, subject string }
 
-func newMemLinks() *memLinks { return &memLinks{owner: map[string]string{}} }
+func newMemLinks() *memLinks {
+	return &memLinks{owner: map[string]string{}, handles: map[string]string{}, passwordless: map[string]bool{}}
+}
 
 func identityKey(issuer, subject string) string { return issuer + "\x00" + subject }
 
@@ -179,7 +192,18 @@ func (m *memLinks) hold(issuer, subject, accountID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	m.owner[identityKey(issuer, subject)] = accountID
+	m.take(identityKey(issuer, subject), accountID)
+}
+
+// take makes accountID the owner of key and gives a new key a handle. The
+// caller holds the lock.
+func (m *memLinks) take(key, accountID string) {
+	m.owner[key] = accountID
+
+	if _, ok := m.handles[key]; !ok {
+		m.issued++
+		m.handles[key] = fmt.Sprintf("link-%d", m.issued)
+	}
 }
 
 func (m *memLinks) Linked(_ context.Context, id string) (bool, error) {
@@ -214,7 +238,7 @@ func (m *memLinks) Link(_ context.Context, id, issuer, subject string) (bool, er
 		return false, nil
 	}
 
-	m.owner[key] = id
+	m.take(key, id)
 
 	return true, nil
 }
