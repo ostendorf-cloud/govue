@@ -333,6 +333,56 @@ The design of the library and the reasoning behind it.
   probes exactly where they are until it chooses to move them, because moving them is an edit to
   its own `main`, never something `govue` does to it.
 
+### Application metrics: one name scheme, a closed label set
+
+- The trigger is business metrics from every app, such as secrets created or QR codes created,
+  for the Grafana dashboards. Without a shared shape each app picks its own names and labels, and
+  every dashboard needs per app guesswork. The admin listener already serves `/metrics` and the
+  Ingress never routes it, so what is missing is how an app records a metric, not where it is
+  served.
+- Names are snake case. A counter reads `<app>_<noun>_<verb>_total`, with the repository name as
+  the app prefix, for example `qrcodes_created_total`. A gauge has no `_total`, a duration ends in
+  `_seconds` and a size in `_bytes`. The shared names keep no app prefix: `http_*` from
+  `NewHTTP`, `analytics_*` from the drop counter and `mail_*` from `WrapSender`. The helpers do
+  not enforce the scheme. A name that Prometheus itself refuses panics at registration.
+- `metrics.NewCounterVec`, `NewGaugeVec` and `NewHistogramVec` register into the registry the
+  app passes, as `NewHTTP` does, and return types of this package, so an app never imports
+  `client_golang`. A label is a `metrics.Label`: a name and the closed set of values it may take.
+  A value recorded that is not in the set is counted as `other`, and `other` is never declared.
+  The series count of a metric is therefore fixed by its declaration. Nothing a request carries
+  can add a series.
+- The cardinality rule is hard, and the helpers enforce what a compiler can:
+  - At most three labels per metric and, by the rule, about five values per label. The code
+    stops at ten values, which only a set that grew into a free text column reaches.
+  - A label name is lower case snake case and appears once.
+  - A label is never a user, tenant, account, token, secret id, key, email, IP address, path or
+    error text. A name is refused with `ErrForbiddenLabel` when any snake case word of it is one
+    of `id`, `uuid`, `user`, `username`, `login`, `tenant`, `account`, `token`, `secret`, `key`,
+    `email`, `address`, `ip`, `host`, `path`, `url`, `uri`, `session`, `error`, `err` or
+    `message`. So `user_id`, `client_ip` and `request_path` fall too. A label for a kind of
+    key or a kind of error takes a name without those words, such as `kind` or `reason`.
+  - The detail that a label may not carry goes into the log line of the same event, which holds
+    the request id.
+- A declaration that breaks a rule panics at registration, with an error that wraps
+  `ErrForbiddenLabel` or `ErrInvalidLabels`. It stops the process at startup, as a duplicate name
+  does, so a bad label never reaches production. Recording with a different number of values
+  than labels also panics, which the first run of the calling code shows. The wrong number is
+  never mapped to `other`, because that would hide the bug.
+- `metrics.WrapSender` wraps a `mail.Sender` and counts `mail_messages_total{result}`:
+  - `ok` for a send that returned nil.
+  - `refused` for an error that wraps `mail.ErrInvalid`: the builder refused the message and it
+    never reached the network.
+  - `error` for every other error: the server, the network, TLS or the context.
+  - The three series exist at zero from the start, so a rate has a value before the first mail.
+  - The error of the wrapped sender is returned unchanged. The wrapper reads no address, subject
+    or body.
+  - An app calls it once per registry, on the one sender every handler shares, because a second
+    call registers the name twice.
+- `metrics` imports `mail` for this, and `mail` imports `envconf` and `ratelimit`, so an app
+  that takes `metrics` takes those three with it. `mail` does not import `metrics`.
+- Per app business metrics are not part of this library. Each app records its own through these
+  helpers, after the release, with one issue per app.
+
 ### Sessions keep their state in a store
 
 - The cookie carries an opaque random id. The state lives behind a `Store` interface, with an

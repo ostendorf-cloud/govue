@@ -363,6 +363,14 @@ task example:build   # compile the example application
   a 503 a server chooses on purpose, not a general escape hatch.
 - The access log and the metric labels carry the route pattern, never the raw path: a path holds
   ids and tokens. The `method` label of `metrics` is one of the nine standard methods or `OTHER`.
+- An app records its own metrics through `metrics.NewCounterVec`, `NewGaugeVec` and
+  `NewHistogramVec`, never through `client_golang`. A counter is named
+  `<app>_<noun>_<verb>_total`, snake case, the repository name as prefix. The shared names
+  `http_*`, `analytics_*` and `mail_*` keep none. A label has a declared value set, a value outside
+  it is `other`, and a metric has at most three labels of about five values. Never a label: user,
+  tenant, account, token, secret id, key, email, IP, path or error text. Registration panics on
+  such a name. `metrics.WrapSender` counts `mail_messages_total{result}` with `ok`, `error`,
+  `refused`. "Application metrics" in the concept doc is the spec.
 - Tests use no network and no socket. A test that binds a port does not run in the sandbox or in
   CI. The tests of `database` against a real PostgreSQL are the one exception, see Deviations.
 - Errors wrap with `%w` and name the component. A library error that quotes a configuration

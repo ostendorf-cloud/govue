@@ -10,9 +10,35 @@
 // is bounded the same way: the nine standard methods keep their name and any
 // other value is counted as OTHER.
 //
-// This package provides only the shared registry and the HTTP
-// instrumentation. An application specific metric is out of scope here and
-// is registered by the application itself.
+// This package provides the shared registry, the HTTP instrumentation and the
+// helpers an application records its own metrics through, so no application
+// imports client_golang.
+//
+// # Names
+//
+// A metric name is snake case. An application metric reads
+// `<app>_<noun>_<verb>_total` for a counter, with the repository name as the
+// app prefix, such as `qrcodes_created_total`. A gauge has no `_total`, a
+// duration ends in `_seconds` and a size in `_bytes`. The shared names keep no
+// app prefix: `http_*`, `analytics_*` and `mail_*`.
+//
+// # Labels
+//
+// NewCounterVec, NewGaugeVec and NewHistogramVec take Labels, each with the
+// closed set of values it may hold. A value outside the set is recorded as
+// Other, so the number of series is fixed by the declaration and never by the
+// input. A metric has at most MaxLabels labels, and a label has about five
+// values and at most MaxLabelValues.
+//
+// A label is never a user, tenant, account, token, secret id, key, email, IP
+// address, path or error text: each is new for every user or request. Such a
+// name is refused at registration with ErrForbiddenLabel, as is any name that
+// holds one of those words, such as `user_id`. Put the detail in the log and
+// keep the label to a result or a kind.
+//
+// WrapSender counts the mails of a mail.Sender as
+// `mail_messages_total{result}`. It makes this package import mail, and with
+// it envconf and ratelimit.
 package metrics
 
 import (
