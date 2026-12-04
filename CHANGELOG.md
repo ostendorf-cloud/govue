@@ -1,5 +1,23 @@
 # Changelog
 
+## [v0.16.0](https://github.com/ostendorf-cloud/govue/compare/v0.15.0...v0.16.0) (2026-12-04)
+
+### Features
+
+- **metrics:** labelled metric helpers, name scheme and cardinality rule ([#368](https://github.com/ostendorf-cloud/govue/pull/368))
+- **account:** list and unlink OIDC identities on the account page ([#364](https://github.com/ostendorf-cloud/govue/pull/364))
+- **mail:** share one set of mail limits across the flows ([#360](https://github.com/ostendorf-cloud/govue/pull/360))
+- **account/page:** register accounts on the first provider sign in ([#358](https://github.com/ostendorf-cloud/govue/pull/358))
+- **oidc:** add a provider set loaded from the environment ([#357](https://github.com/ostendorf-cloud/govue/pull/357))
+- **clientip:** validate the trusted proxy list ([#350](https://github.com/ostendorf-cloud/govue/pull/350))
+- **optin:** count the send budget per mail.MailboxKey ([#348](https://github.com/ostendorf-cloud/govue/pull/348))
+- **operator:** load the legal page operator from the environment ([#344](https://github.com/ostendorf-cloud/govue/pull/344))
+
+### Bug Fixes
+
+- **example:** take the account locks in one order ([#361](https://github.com/ostendorf-cloud/govue/pull/361))
+- **metrics:** bound the method label to the standard methods ([#346](https://github.com/ostendorf-cloud/govue/pull/346))
+
 ## [v0.15.0](https://github.com/ostendorf-cloud/govue/compare/v0.14.0...v0.15.0) (2026-12-02)
 
 ### Breaking Changes
