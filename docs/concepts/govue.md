@@ -3479,7 +3479,8 @@ try {
   Providers that fold plus tags or dots too, such as Fastmail, Outlook.com and Proton Mail, are
   not on the list either, until a source for the rule is read. Adding one is a line in
   `foldedProviders` and a test case. Until then the per mailbox cap of `Limits.AddressSends` is a
-  per address cap at those providers, and the bound per inbox is `ProcessSendsPerHour`.
+  per address cap at those providers, and the bound per inbox is the process ceiling of
+  `ProcessSendsPerHour`, one bound across the flows when they share one ceiling.
 - `MailboxKey` expects an address that `Build` or the caller already validated. Input with no
   local part or no domain comes back in lower case and unfolded, as does a local part that would
   fold to nothing. `optin` counts its send budget per `MailboxKey`, see "Limits" under "Waitlist
@@ -3501,6 +3502,16 @@ try {
   from `SendTimeout`, so the transport and the flows share the numbers. An explicit limiter or
   timeout field of a flow wins over `Limits`, so an app moves one flow at a time. The limits are
   per process and several replicas multiply them.
+- The process ceiling is one counter, shared on purpose. A `Limits` is a value and holds no
+  counter, so `mail.NewCeiling(limits)` makes the one limiter of `ProcessSendsPerHour` per hour,
+  and the app passes it as `MailLimiter` to `contact`, `optin` and `account/page`. Every flow
+  counts a mail under `mail.CeilingKey`, the one key of that limiter, because a `ratelimit`
+  limiter built for one key drops its bucket when a second key arrives. `account/page` therefore
+  counts under the same key as the other flows and no longer under its own. A flow built without
+  the shared limiter counts a ceiling of its own, as before, so three flows then allow three times
+  the limit. The alternative, a counter inside `Limits` or a package level counter, was dropped:
+  the first makes a value type stateful, the second is global mutable state. `mail` imports
+  `ratelimit` for this, which imports no other package of the module.
 - `Config.DialTimeout` bounds the connect alone, inside the one context of `Config.Timeout`. It
   ends only the dial: a connection that was made keeps running until the whole deadline. Zero is
   no bound of its own. `Config.Timeout` keeps its default of 30 seconds, because a transport built
@@ -3537,8 +3548,10 @@ try {
   7. Proof of work through `pow`. It runs after validation, so a typo does not burn the solution.
      The challenge is signed, bound to the site name, expires and is used once. The codes are
      `pow_required`, `pow_invalid`, `pow_expired`, `pow_too_fast`, `pow_replay` and `pow_busy`.
-  8. The global mail ceiling, 50 per hour for the whole process. A token is taken before the
-     send and never given back, so a failing mail server cannot be used to retry without limit.
+  8. The global mail ceiling, 50 per hour. It is one counter for the whole process when the flows
+     share the limiter of `mail.NewCeiling`, and this form's own counter otherwise. A token is
+     taken before the send and never given back, so a failing mail server cannot be used to retry
+     without limit.
      A refusal answers 503 `mail_limit` and logs one warning per minute, with no content. See
      the lockout note below.
   9. Build and send with a timeout that survives a visitor who leaves. A failure answers 503
@@ -3800,7 +3813,8 @@ try {
 - Honest limit: a provider off the list of `mail.MailboxKey` is not folded, not even by `+tag`.
   `ada+1@x` and `ada+2@x` at such a domain get a budget each, and so do `a.da@x` and `ada@x` at
   a provider that ignores dots. The real bound per inbox is then the global ceiling, 50
-  confirmation mails per hour per process by default, not 3 per counting period. Most large
+  confirmation mails per hour by default (across every flow only with a shared ceiling, see
+  "Mail"), not 3 per counting period. Most large
   providers accept `+tag`, so for most real inboxes the per mailbox bound becomes the global
   ceiling until those providers join the list. Folding every
   domain would merge distinct mailboxes at providers where dots or a plus sign matter. A

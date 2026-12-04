@@ -98,6 +98,44 @@ func TestLimits_processSends(t *testing.T) {
 	}
 }
 
+// Two handlers built with one shared ceiling count their mails together.
+func TestLimits_sharedCeiling(t *testing.T) {
+	t.Parallel()
+
+	ceiling, err := mail.NewCeiling(mail.Limits{ProcessSendsPerHour: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := func(c *Config) { c.MailLimiter = ceiling }
+	first, second := newEnv(t, share), newEnv(t, share)
+
+	if w := first.request(t, visitor); w.Code != http.StatusOK {
+		t.Fatalf("first handler: %d %s", w.Code, w.Body)
+	}
+	if w := second.request(t, other); w.Code != http.StatusServiceUnavailable || errCode(t, w) != CodeMailLimit {
+		t.Fatalf("second handler: %d %s", w.Code, w.Body)
+	}
+	if got := len(second.sender.messages()); got != 0 {
+		t.Fatalf("the second handler sent %d mails, want 0", got)
+	}
+}
+
+// The handler counts under mail.CeilingKey, the key every flow shares.
+func TestLimits_ceilingKey(t *testing.T) {
+	t.Parallel()
+
+	ceiling, err := mail.NewCeiling(mail.Limits{ProcessSendsPerHour: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ceiling.Take(mail.CeilingKey)
+	e := newEnv(t, func(c *Config) { c.MailLimiter = ceiling })
+
+	if w := e.request(t, visitor); w.Code != http.StatusServiceUnavailable || errCode(t, w) != CodeMailLimit {
+		t.Fatalf("answer: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestLimits_clientRequests(t *testing.T) {
 	t.Parallel()
 

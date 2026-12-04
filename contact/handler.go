@@ -54,8 +54,8 @@ const (
 	// client, [mail.DefaultClientRequests] per [mail.DefaultClientWindow].
 	DefaultClientBurst = mail.DefaultClientRequests
 	DefaultClientPer   = mail.DefaultClientWindow
-	// DefaultMailBurst and DefaultMailPer are the mails of the whole process,
-	// [mail.DefaultProcessSendsPerHour] per hour.
+	// DefaultMailBurst and DefaultMailPer are the mails of the default ceiling
+	// of this handler, [mail.DefaultProcessSendsPerHour] per hour.
 	DefaultMailBurst = mail.DefaultProcessSendsPerHour
 	DefaultMailPer   = time.Hour
 	// DefaultChallengeBurst and DefaultChallengePer are the challenges one
@@ -67,8 +67,9 @@ const (
 // warnEvery spaces the warning that the mail ceiling is reached.
 const warnEvery = time.Minute
 
-// mailKey is the one key of the global mail limiter.
-const mailKey = "mail"
+// mailKey is the one key of the global mail limiter, shared with every other
+// flow that sends mail.
+const mailKey = mail.CeilingKey
 
 // Config configures a [Handler]. Every limiter is per process. With several
 // replicas the budgets multiply.
@@ -107,12 +108,15 @@ type Config struct {
 	// and so fails open for that key, and one IPv6 /48 holds 65536 /64 keys
 	// that can fill a limiter of [MaxLimiterKeys].
 	Limiter *ratelimit.Limiter
-	// MailLimiter is the global ceiling on sent mails. A mail takes a token
-	// whether or not the send succeeds, so a failing server cannot be used to
-	// retry without limit. Nil means Limits.ProcessSendsPerHour (50) per hour. The ceiling is the control
-	// against a flood of mail and also the way a few valid clients lock the
-	// form out for everyone, see Limiter. The refusal logs one throttled
-	// warning per minute, which a site should watch.
+	// MailLimiter is the ceiling on sent mails. A mail takes a token whether
+	// or not the send succeeds, so a failing server cannot be used to retry
+	// without limit. Nil means a ceiling of this handler alone,
+	// Limits.ProcessSendsPerHour (50) per hour. To share one ceiling with the
+	// other flows that send mail, pass the limiter of [mail.NewCeiling] here
+	// and to each of them: the handler counts under [mail.CeilingKey]. The
+	// ceiling is the control against a flood of mail and also the way a few
+	// valid clients lock the form out for everyone, see Limiter. The refusal
+	// logs one throttled warning per minute, which a site should watch.
 	MailLimiter *ratelimit.Limiter
 	// ChallengeLimiter limits the challenge route per client. Nil means 10 per
 	// 20 seconds and [MaxLimiterKeys] keys.

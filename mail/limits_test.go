@@ -281,6 +281,50 @@ func TestSMTP_DialTimeout(t *testing.T) {
 	}
 }
 
+// A dialer that gives up with an error of its own once the dial deadline
+// passes still leaves DeadlineExceeded in the chain, so the cause of the stop
+// is named. TestSMTP_DialTimeout uses a dialer that returns ctx.Err() itself.
+func TestSMTP_DialTimeoutNamesTheDeadlineForAPlainDialError(t *testing.T) {
+	t.Parallel()
+
+	errDialer := errors.New("dialer gave up")
+	cfg := Config{
+		Host: testHost, Timeout: time.Minute, DialTimeout: 100 * time.Millisecond,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, errDialer
+		},
+	}
+	err := newSender(t, cfg).Send(context.Background(), validMessage())
+	var se *Error
+	if !errors.As(err, &se) || se.Stage != "dial" {
+		t.Fatalf("err = %v, want a dial error", err)
+	}
+	if !errors.Is(err, errDialer) {
+		t.Errorf("err = %v, lost the error of the dialer", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want DeadlineExceeded in the chain", err)
+	}
+}
+
+// A dial error with no deadline behind it does not claim one.
+func TestSMTP_DialErrorWithoutDeadlineHasNoDeadline(t *testing.T) {
+	t.Parallel()
+
+	errDialer := errors.New("connection refused")
+	cfg := Config{
+		Host: testHost, Timeout: time.Minute, DialTimeout: time.Minute,
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errDialer
+		},
+	}
+	err := newSender(t, cfg).Send(context.Background(), validMessage())
+	if !errors.Is(err, errDialer) || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want the dialer error and no DeadlineExceeded", err)
+	}
+}
+
 // A send with a DialTimeout still completes the whole conversation after the
 // dial returns.
 func TestSMTP_DialTimeoutSendsTheMessage(t *testing.T) {

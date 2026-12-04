@@ -33,8 +33,8 @@ const (
 	// DefaultAddressSends is the mails one mailbox may get per counting
 	// period.
 	DefaultAddressSends = 3
-	// DefaultProcessSendsPerHour is the mails the whole process may send per
-	// hour.
+	// DefaultProcessSendsPerHour is the mails one process ceiling allows per
+	// hour, see [NewCeiling].
 	DefaultProcessSendsPerHour = 50
 	// DefaultClientRequests is the requests of one client that may start a
 	// mail, per [DefaultClientWindow].
@@ -68,7 +68,9 @@ const (
 //
 // A zero field means its default, so a Limits written in code is as safe as a
 // loaded one. The limits are per process: with several replicas the budgets
-// multiply.
+// multiply. A Limits is a value and holds no counter. The process ceiling is
+// one counter that [NewCeiling] makes from it, and the flows that take that
+// one value share it. A flow built without it counts a ceiling of its own.
 //
 // The counting period of AddressSends is the flow's own, because a mailbox
 // that must confirm an address and a mailbox that changes an account address
@@ -78,7 +80,9 @@ type Limits struct {
 	// AddressSends is the mails one mailbox may get per counting period. The
 	// mailbox is the one of [MailboxKey].
 	AddressSends int
-	// ProcessSendsPerHour is the mails the whole process may send per hour.
+	// ProcessSendsPerHour is the mails one process ceiling allows per hour.
+	// The flows that share the ceiling of [NewCeiling] spend one counter. A
+	// flow without it has a ceiling of this size of its own.
 	ProcessSendsPerHour int
 	// ClientRequests is the requests of one client that may start a mail
 	// per ClientWindow.

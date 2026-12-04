@@ -41,8 +41,9 @@
 // on its own name, where dots change the address. No other provider is
 // covered either: Outlook, Yahoo, iCloud, Fastmail and every domain with its
 // own mail server keep dots and "+tag" as typed, so their variants count as
-// separate mailboxes. For them the bound per inbox is the limit per process.
-// A provider joins the list with a source for each rule it folds.
+// separate mailboxes. For them the bound per inbox is the process ceiling, and
+// it is one bound for every flow only when the flows share one ceiling, see
+// NewCeiling. A provider joins the list with a source for each rule it folds.
 //
 // Limits is the one set of limits and timeouts of every flow that sends mail
 // (the packages contact, optin and account/page). A zero field is the
@@ -64,12 +65,21 @@
 // a request that starts a mail. DialTimeout may not exceed SendTimeout. LoadLimits
 // returns every refused variable at once, by name and never with its value.
 //
-// An app adopts the set in four steps. Call LoadLimits once at startup. Pass
+// An app adopts the set in five steps. Call LoadLimits once at startup. Pass
 // the result as Limits to contact.Config, optin.Config and account/page.Config.
-// Call Config.WithLimits on the SMTP config before NewSMTP, so the dial and
-// send timeouts apply to the transport. An explicit limiter or timeout field
-// of a flow still wins over Limits, so an app can move one flow at a time.
-// LoadConfig does not read the MAIL_ variables.
+// Call NewCeiling once with it and pass the one limiter it returns as
+// MailLimiter to each of those configs. Call Config.WithLimits on the SMTP
+// config before NewSMTP, so the dial and send timeouts apply to the transport.
+// An explicit limiter or timeout field of a flow still wins over Limits, so an
+// app can move one flow at a time. LoadConfig does not read the MAIL_
+// variables.
+//
+// ProcessSendsPerHour is the size of the process ceiling. A Limits is a value
+// and holds no counter, so the counter is the limiter NewCeiling makes, and
+// the flows that take that one limiter spend one budget. Every flow counts
+// under CeilingKey, the one key of that limiter. A flow built without it
+// counts a ceiling of its own of the same size, so three flows then allow
+// three times the limit.
 //
 // SMTP connects to one submission server. By default it requires STARTTLS
 // (port 587) and refuses a server without it before any credential leaves.

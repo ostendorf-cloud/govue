@@ -690,7 +690,9 @@ removed, err := page.RunDeletions(ctx, page.JobConfig{Store: s, DeleteData: f})
 - One limiter has one rate. The mail request key therefore gets the same burst of five per
   fifteen minutes as the wrong password key, and a person who requests a sixth mail change
   within the window waits like a wrong password does. A site that wants another rate for mail
-  has the `MailLimiter` and `MailboxLimiter` ceilings, which are separate limiters.
+  has the `MailLimiter` and `MailboxLimiter` ceilings, which are separate limiters. The
+  `MailLimiter` counts under `mail.CeilingKey`, so the limiter of `mail.NewCeiling` can be shared
+  with `contact` and `optin`.
 - Pattern from the `ratelimit` package doc: `Peek` before the derivation refuses an account
   over budget, and `Take` runs only after a wrong password. A right password spends nothing from
   the wrong password key.

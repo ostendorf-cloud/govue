@@ -87,8 +87,11 @@ type Config struct {
 	Limits mail.Limits
 
 	// MailLimiter is the global ceiling of the mail change, never refunded.
-	// It counts under one key, so its size is one. Nil: [DefaultMailLimiter],
-	// 50 per hour, or Limits.ProcessSendsPerHour.
+	// It counts under one key, [mail.CeilingKey], so its size is one. Nil:
+	// [DefaultMailLimiter], 50 per hour, or Limits.ProcessSendsPerHour, a
+	// ceiling of the page alone. To share one ceiling with the other flows
+	// that send mail, pass the limiter of [mail.NewCeiling] here and to each
+	// of them.
 	MailLimiter *ratelimit.Limiter
 
 	// MailboxLimiter counts per mailbox key, see [mail.MailboxKey]. Nil:

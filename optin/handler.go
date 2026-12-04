@@ -70,7 +70,8 @@ const (
 	DefaultClientBurst = mail.DefaultClientRequests
 	DefaultClientPer   = mail.DefaultClientWindow
 	// DefaultMailBurst and DefaultMailPer are the confirmation mails of the
-	// whole process, [mail.DefaultProcessSendsPerHour] per hour.
+	// default ceiling of this handler, [mail.DefaultProcessSendsPerHour] per
+	// hour.
 	DefaultMailBurst = mail.DefaultProcessSendsPerHour
 	DefaultMailPer   = time.Hour
 	// DefaultChallengeBurst and DefaultChallengePer are the challenges of one
@@ -87,8 +88,9 @@ const (
 // token stays far below the header limit of the mail package.
 const maxURLBytes = 512
 
-// mailKey is the one key of the global mail limiter.
-const mailKey = "mail"
+// mailKey is the one key of the global mail limiter, shared with every other
+// flow that sends mail.
+const mailKey = mail.CeilingKey
 
 // warnEvery spaces the warning that the mail ceiling is reached.
 const warnEvery = time.Minute
@@ -198,7 +200,10 @@ type Config struct {
 	Limiter *ratelimit.Limiter
 	// MailLimiter is the global ceiling. Every valid request takes a token
 	// before its state is known, so the ceiling tells nothing about one
-	// address. Nil means Limits.ProcessSendsPerHour, 50 per hour.
+	// address. Nil means a ceiling of this handler alone,
+	// Limits.ProcessSendsPerHour, 50 per hour. To share one ceiling with the
+	// other flows that send mail, pass the limiter of [mail.NewCeiling] here
+	// and to each of them: the handler counts under [mail.CeilingKey].
 	MailLimiter *ratelimit.Limiter
 	// ChallengeLimiter limits Challenge per client. Nil means 10 per 20
 	// seconds.
