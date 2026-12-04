@@ -263,9 +263,11 @@ repeated here.
   field is set, and `New` names every missing field of an enabled control, never a silent off.
   It imports `account` and never `session`. `AccountLimiter` is the one value the site also
   passes to `account.HandlerConfig.AccountLimiter`. Its routes so far are `Info`, `Email`,
-  `EmailConfirm`, `OIDCLink`, `Delete` and `DeleteRevoke`, and `OIDCLinkHandlers` is the finish
-  behind the site's callback,
-  which reads `Login.Link` to pick it. The link takes the account from the current session, never
+  `EmailConfirm`, `OIDCLink`, `OIDCUnlink`, `Delete` and `DeleteRevoke`, and `OIDCLinkHandlers`
+  is the finish behind the site's callback,
+  which reads `Login.Link` to pick it. `OIDCUnlink` and the identity list need the field
+  `OIDCConfig.Identities`, a password and a session, and the adapter checks the last method and
+  deletes in one atomic step. The link takes the account from the current session, never
   from the cookie, starts no session and ends every failure in `?link=failed`. `Email` follows
   the nine steps of the concept, and a refused mailbox, an own address and a taken address all
   answer the same 202. `EmailConfirm` takes the token only, needs no session and sits outside

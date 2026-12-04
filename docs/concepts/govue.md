@@ -814,6 +814,36 @@ The design of the library and the reasoning behind it.
   caller is an HTTP handler, and a bad client secret, a drifted clock and a forged token must not
   be distinguishable from outside.
 
+### The identity list and the unlink
+
+- The page lists what an account has linked and removes one link. `OIDCIdentities` is a separate
+  interface with `Identities` and `Unlink`, set through the field `OIDCConfig.Identities`. A field
+  and no type assertion on `Links`: a wrapper around the store would hide the interface and turn
+  the feature off without a word, and a site that adds the interface later would see a changed
+  behaviour it never asked for. A site whose `OIDCLinks` predates it keeps compiling.
+- The identity is issuer plus subject, and the page never sees either. The list holds an opaque
+  handle `id`, a provider `name` and a `label`. The handle is the site's and must not be derivable
+  from the subject. The label is the provider name only, so a subject, an issuer or an address
+  never reaches the client or a log. With a single provider, or an issuer the page cannot map, the
+  name is empty and the view falls back to a generic text.
+- The unlink needs a cookie session, the CSRF chain and the current password. A bearer client is
+  refused with 403, because a stolen device token must not be able to cut the way back in. A
+  wrong password and an account without a password get the same 403 and spend a token of the
+  wrong password budget, so the answer does not tell the two apart.
+- Not covered, and a follow up: an account without a password cannot unlink, since there is no
+  password to prove. Signing in again through the provider as the proof needs a second flow with
+  its own binding and is not built.
+- The last sign in method is refused with 409 `last_sign_in_method`. The check and the removal are
+  one atomic step of the adapter, because the page reads the password hash and the links at
+  different times, and two requests that each unlink one of two identities would otherwise both
+  pass. `pagetest` has a concurrent test for it, run with the race detector.
+- Link and unlink are audited through the optional `OIDCConfig.Changed(ctx, accountID, change)`.
+  It gets the account id and `linked` or `unlinked`, never an issuer, a subject or a label, so the
+  audit log holds no personal data of its own. A failure is logged by type and never undoes the
+  change.
+- The Vue section lists the providers by name, asks for the password in the section and confirms
+  in a `GovueConfirmDialog`. A passwordless account sees the list and a note, and no button.
+
 ### Registration through a provider
 
 - A person who signs in through a provider for the first time has no local account. The site
