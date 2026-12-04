@@ -38,7 +38,7 @@
 //
 // WrapSender counts the mails of a mail.Sender as
 // `mail_messages_total{result}`. It makes this package import mail, and with
-// it envconf.
+// it envconf and ratelimit.
 package metrics
 
 import (

@@ -378,8 +378,8 @@ The design of the library and the reasoning behind it.
     or body.
   - An app calls it once per registry, on the one sender every handler shares, because a second
     call registers the name twice.
-- `metrics` imports `mail` for this, and `mail` imports `envconf` only, so an app that takes
-  `metrics` takes those two with it. `mail` does not import `metrics`.
+- `metrics` imports `mail` for this, and `mail` imports `envconf` and `ratelimit`, so an app
+  that takes `metrics` takes those three with it. `mail` does not import `metrics`.
 - Per app business metrics are not part of this library. Each app records its own through these
   helpers, after the release, with one issue per app.
 

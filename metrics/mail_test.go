@@ -51,7 +51,7 @@ func TestWrapSender_CountsByResult(t *testing.T) {
 			sender := WrapSender(registry, next)
 
 			err := sender.Send(t.Context(), mail.Message{Subject: "hello"})
-			if !errors.Is(err, tc.err) {
+			if err != tc.err { //nolint:errorlint // identity is the assertion: errors.Is would pass a wrapped error too
 				t.Fatalf("err = %v, want the error of the wrapped sender", err)
 			}
 			if len(next.sent) != 1 || next.sent[0].Subject != "hello" {
