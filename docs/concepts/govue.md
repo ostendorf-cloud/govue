@@ -3498,8 +3498,9 @@ try {
   returns every problem at once and never quotes a value. `LoadConfig` stays on `SMTP_` and does
   not read them.
 - Adoption: an app calls `LoadLimits` once, passes the result as `Limits` to each flow's config,
-  and calls `Config.WithLimits` on the SMTP config. `WithLimits` sets `DialTimeout` and `Timeout`
-  from `SendTimeout`, so the transport and the flows share the numbers. An explicit limiter or
+  and calls `Config.WithLimits` on the SMTP config. `WithLimits` sets `DialTimeout` from
+  `Limits.DialTimeout` and `Timeout` from `Limits.SendTimeout`, so the transport and the flows
+  share the numbers. An explicit limiter or
   timeout field of a flow wins over `Limits`, so an app moves one flow at a time. The limits are
   per process and several replicas multiply them.
 - The process ceiling is one counter, shared on purpose. A `Limits` is a value and holds no
