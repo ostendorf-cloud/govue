@@ -382,6 +382,10 @@ The design of the library and the reasoning behind it.
   that takes `metrics` takes those three with it. `mail` does not import `metrics`.
 - Per app business metrics are not part of this library. Each app records its own through these
   helpers, after the release, with one issue per app.
+- An app that builds its own registry in `main` passes it to `metrics.Handler`. A site on
+  `frontend.New` does not build one: `Server.Registry()` returns the registry behind the admin
+  `/metrics`, and the site registers its metrics into it, see "Frontend server". `metrics.Registry`
+  is an alias of the type `NewRegistry` returns, so naming it needs no `client_golang` import.
 
 ### Sessions keep their state in a store
 
@@ -2998,6 +3002,23 @@ try {
   `analytics_views_dropped_total` itself, read from `Stats().Dropped` through
   `metrics.NewCounterFunc`, when the client counts. The site passes no `OnDrop`, and the name is
   the one `example/` uses on the one server.
+- Site metrics. `Server.Registry()` returns the registry that the admin `GET /metrics` serves and
+  the public chain records into, in both modes of `New`:
+  - A site registers its own metrics into it with `metrics.NewCounter`, `NewCounterVec`,
+    `NewGaugeVec` and `NewHistogramVec`, under the scheme of "Application metrics". A counter
+    appears on the next scrape, at zero before its first event. The site imports no
+    `client_golang`.
+  - The shape is an accessor and no `Config` field. A site builds the handlers that count, such as
+    a file download in front of `Handler`, after `New`, because it wraps the server's handler.
+    The accessor needs no second registry and no rule for a registry that two servers share, which
+    would register `http_requests_total` twice and panic.
+  - A site registers each name once, right after `New`. The names `http_*`, the Go and process
+    collectors and `analytics_views_dropped_total` are the frontend's, and a second registration
+    of one panics like any duplicate.
+  - Without a call the scrape is what it was: the request metrics, the runtime collectors and,
+    with `Config.Analytics`, the drop counter.
+  - Per site business metrics stay in the site's repository. Composing two registries on one
+    admin handler is not offered.
 - Shutdown. `Run` closes the client once both listeners stopped, within
   `frontend.AnalyticsCloseTimeout` (five seconds), so the queued views are sent, and joins its
   error to the server's, on every way out, a listen that fails included. A test runs `Run` with

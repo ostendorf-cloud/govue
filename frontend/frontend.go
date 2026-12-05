@@ -199,6 +199,9 @@ type Server struct {
 	health  *health.Registry
 	handler http.Handler
 	admin   http.Handler
+	// registry is the one the admin handler serves and the public chain
+	// records into.
+	registry *metrics.Registry
 	// views is Config.Analytics, nil when the site counts nothing.
 	views *analytics.Client
 }
@@ -326,7 +329,7 @@ func New(cfg Config) (*Server, error) {
 			func() float64 { return float64(views.Stats().Dropped) })
 	}
 
-	srv := &Server{logger: cfg.Logger, health: health.New(), views: cfg.Analytics}
+	srv := &Server{logger: cfg.Logger, health: health.New(), views: cfg.Analytics, registry: registry}
 	// The view counter wraps the mux directly, so the pattern the mux sets is
 	// still seen.
 	site := views.Middleware(mux)
@@ -401,6 +404,20 @@ func (s *Server) AdminHandler() http.Handler { return s.admin }
 // Health is the readiness registry. Run drains it before shutdown. A site
 // may add a check, a frontend ordinarily has none.
 func (s *Server) Health() *health.Registry { return s.health }
+
+// Registry is the metrics registry behind AdminHandler's GET /metrics, the one
+// that holds the request metrics, the Go runtime and process collectors and,
+// with Config.Analytics, analytics_views_dropped_total. A site registers its
+// own metrics into it, through metrics.NewCounter, metrics.NewCounterVec and
+// the other helpers of the metrics package, and they appear on the next scrape.
+// A site needs no import of client_golang for that.
+//
+// Register each metric once, right after New: a name that is registered twice
+// panics, and the names of the frontend, http_* and
+// analytics_views_dropped_total, are taken. It is the same registry on every
+// call, in both modes of New. The frontend never registers anything of the
+// site and never reads from it.
+func (s *Server) Registry() *metrics.Registry { return s.registry }
 
 // Run serves Handler on addr and AdminHandler on adminAddr with
 // httpserver.RunAdmin until ctx is cancelled, and fails readiness before the

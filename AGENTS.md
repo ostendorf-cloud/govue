@@ -139,6 +139,9 @@ repeated here.
   counts page views: `Middleware` around the mux and `NotModified` on each page handler, so a
   200 or a 304 of a page counts by its pattern and nothing else counts. The frontend registers
   `analytics_views_dropped_total` on its own metrics, and `Run` closes the client.
+  `Server.Registry()` is that registry: a site registers its own metrics into it through the
+  `metrics` helpers and they show on the admin `/metrics`. `metrics.Registry` aliases the type
+  `NewRegistry` returns.
   `Config.DevAPIProxy` forwards `/api/` to a loopback or single label host for a compose stack,
   only with `Config.Development`, which the package never reads from the environment. Without
   both `/api/` stays a 404. `X-Forwarded-For` comes from `Config.ClientIP` alone.
