@@ -195,12 +195,16 @@ draft. The document is final once this pull request is merged.
   - `tools`: name and one line description per tool, already in the page language.
   - `scopes`: name, label and description per scope, already in the page language.
   - `tokens`: id, name, scope, created, expires and revoked per token. This is the token status.
-  - `maxTokens`: the live token limit. Every app passes 10 (decision 11).
+  - `maxTokens`: the token limit, named in the limit texts. Every app passes 10 (decision 11).
+    The component never counts against it, see `limitReached`.
+  - `limitReached`: set by the app when the owner holds as many tokens as the server counts. The
+    server counts every token that is not revoked, an expired one included.
   - `lifetimes`: the lifetimes in days the app allows (decision 4).
   - `secret`: the one time secret, set by the app after a mint, otherwise empty (decision 3).
   - `headingLevel`: the heading level of the title, as on the account sections.
   - `busy`: `'mint'`, `'revoke'` or unset. The call of the app that is running.
-  - `problem`: `'failed'`, `'rateLimited'` or unset. The app maps its error to one of the two.
+  - `problem`: `'failed'`, `'rateLimited'`, `'tokenLimit'` or unset. The app maps its error to one
+    of the three. `'tokenLimit'` is the 409 `token_limit` of a mint.
 - Outputs:
   - `mint` with name, scope and lifetime.
   - `revoke` with the token id, after the confirm dialog.
@@ -212,10 +216,11 @@ draft. The document is final once this pull request is merged.
   - Tools and scopes: the headings `tools.title` and `scopes.title`, and the app's own lists.
   - Tokens: `tokens.title`. A row shows name, scope, `tokens.created`, `tokens.expires`, one
     status word `tokens.status.*` and the button `revoke.submit`. `tokens.empty` shows with no row.
+    An expired token that is not revoked keeps the button, because it holds a slot.
   - Mint form: `mint.title` and the fields `mint.name`, `mint.scope` and `mint.lifetime`, the
     lifetime options as `mint.days`, and the button `mint.submit`.
     - With `busy` set to `'mint'` the form is disabled and `mint.busy` shows in a live region.
-    - At `maxTokens` live tokens `mint.limit` replaces the form.
+    - With `limitReached` set `mint.limit` replaces the form.
   - Secret panel, after a mint while `secret` is set: `secret.title`, the read only field, the
     warning `secret.warning` and the button `secret.copy`, then the status `secret.copied`.
     The button `secret.done` closes the panel and emits `secret-hidden`.
@@ -223,7 +228,8 @@ draft. The document is final once this pull request is merged.
     With `busy` set to `'revoke'` the row is disabled and `revoke.busy` shows in a live region.
   - Connect block: `connect.title`, `connect.intro`, the configuration block and the button
     `connect.copy`, then the status `connect.copied`.
-  - Problem: `'failed'` shows `problem.failed` and `'rateLimited'` shows `problem.rateLimited`.
+  - Problem: `'failed'` shows `problem.failed`, `'rateLimited'` shows `problem.rateLimited` and
+    `'tokenLimit'` shows `problem.tokenLimit`, or the slot `token-limit` when the app fills it.
     Each shows as an alert under the form or row that raised it.
   - Any copy button that cannot reach the clipboard shows `copyFailed` in its status. The text
     stays selectable.
@@ -295,6 +301,7 @@ draft. The document is final once this pull request is merged.
 | `connect.copied` | Configuration copied | Konfiguration kopiert | same |
 | `problem.failed` | The request failed. Try again. | Die Anfrage ist fehlgeschlagen. Versuche es erneut. | Die Anfrage ist fehlgeschlagen. Versuchen Sie es erneut. |
 | `problem.rateLimited` | Too many requests. Wait a moment and try again. | Zu viele Anfragen. Warte einen Moment und versuche es erneut. | Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut. |
+| `problem.tokenLimit` | The token was not created. You hold {n} tokens that are not revoked, expired ones included. Revoke one and try again. | Das Token wurde nicht erstellt. Du hast {n} Tokens, die nicht widerrufen sind, abgelaufene eingeschlossen. Widerrufe eines und versuche es erneut. | Das Token wurde nicht erstellt. Sie haben {n} Tokens, die nicht widerrufen sind, abgelaufene eingeschlossen. Widerrufen Sie eines und versuchen Sie es erneut. |
 
 - `connect.intro` fits only a block that holds the placeholder inline, the command line one.
   The other three blocks read the token from `MCP_TOKEN`, so the component shows `connect.envHint`

@@ -4173,6 +4173,11 @@ parts that shipped after the token guard. The rules for changing them live in
   itself and reports the result through `busy`, `problem` and `secret`. The secret is a prop,
   shown once in memory only. The client blocks come from `mcpClientBlocks.ts` and hold a
   placeholder, never a token. The texts are under `govue.mcp`.
+  The server counts every token that is not revoked toward the limit, an expired one included.
+  So the card shows Revoke for an expired token with an expired badge, and it makes no count
+  of its own. The limit state comes from the app: the prop `limitReached` replaces the form with
+  the limit text, and the problem `tokenLimit`, the 409 `token_limit` of a mint, shows a reason
+  text under the form. The slot `token-limit` replaces that text for an app that words it itself.
 
 ### Component behaviour
 

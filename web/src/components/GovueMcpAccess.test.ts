@@ -75,6 +75,8 @@ const TEXTS: Record<Language, Record<string, string>> = {
     revokeBusy: 'Revoking the token',
     failed: 'The request failed. Try again.',
     rateLimited: 'Too many requests. Wait a moment and try again.',
+    tokenLimit:
+      'The token was not created. You hold 10 tokens that are not revoked, expired ones included. Revoke one and try again.',
     secretTitle: 'Your new token',
     secretWarning: 'Copy it now. It is shown once and cannot be read again.',
     secretCopy: 'Copy token',
@@ -103,6 +105,8 @@ const TEXTS: Record<Language, Record<string, string>> = {
     revokeBusy: 'Das Token wird widerrufen',
     failed: 'Die Anfrage ist fehlgeschlagen. Versuche es erneut.',
     rateLimited: 'Zu viele Anfragen. Warte einen Moment und versuche es erneut.',
+    tokenLimit:
+      'Das Token wurde nicht erstellt. Du hast 10 Tokens, die nicht widerrufen sind, abgelaufene eingeschlossen. Widerrufe eines und versuche es erneut.',
     secretTitle: 'Dein neues Token',
     secretWarning:
       'Kopiere es jetzt. Es wird nur einmal angezeigt und lässt sich nicht erneut abrufen.',
@@ -132,6 +136,8 @@ const TEXTS: Record<Language, Record<string, string>> = {
     revokeBusy: 'Das Token wird widerrufen',
     failed: 'Die Anfrage ist fehlgeschlagen. Versuchen Sie es erneut.',
     rateLimited: 'Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut.',
+    tokenLimit:
+      'Das Token wurde nicht erstellt. Sie haben 10 Tokens, die nicht widerrufen sind, abgelaufene eingeschlossen. Widerrufen Sie eines und versuchen Sie es erneut.',
     secretTitle: 'Ihr neues Token',
     secretWarning:
       'Kopieren Sie es jetzt. Es wird nur einmal angezeigt und lässt sich nicht erneut abrufen.',
@@ -216,19 +222,57 @@ const STATES: State[] = [
       expect(screen.getByText(text.active)).toBeVisible()
       expect(screen.getByText(text.expired)).toBeVisible()
       expect(screen.getByText(text.revoked, { selector: 'span' })).toBeVisible()
-      // Only a live token can be revoked.
-      expect(screen.getAllByRole('button', { name: text.revoke })).toHaveLength(1)
+      // A token that is not revoked can be revoked, an expired one too. It still
+      // holds a slot on the server.
+      const revokes = screen.getAllByRole('button', { name: text.revoke })
+      expect(revokes).toHaveLength(2)
+      expect(revokes[0]).toHaveAccessibleDescription('Laptop')
+      expect(revokes[1]).toHaveAccessibleDescription('Old CI')
       expect(screen.getByText('Laptop')).toBeVisible()
       expect(screen.queryByText(text.empty)).toBeNull()
     },
   },
   {
+    name: 'an expired token',
+    props: { tokens: [EXPIRED] },
+    run: async ({ user, emitted }, text) => {
+      expect(screen.getByText(text.expired)).toBeVisible()
+      expect(screen.queryByText(text.active)).toBeNull()
+
+      await user.click(screen.getByRole('button', { name: text.revoke }))
+      await user.click(await screen.findByRole('button', { name: text.dialogConfirm }))
+      expect(emitted().revoke).toEqual([['tok-expired']])
+    },
+  },
+  {
     name: 'the limit reached',
-    props: { tokens: [ACTIVE], maxTokens: 1 },
+    props: { tokens: [ACTIVE], maxTokens: 1, limitReached: true },
     run: (_context, text) => {
       expect(screen.getByText(text.limit)).toBeVisible()
       // The text replaces the form.
       expect(screen.queryByRole('button', { name: text.mintSubmit })).toBeNull()
+    },
+  },
+  {
+    name: 'a full list of expired tokens',
+    props: { tokens: [EXPIRED, { ...EXPIRED, id: 'tok-expired-2' }], limitReached: true },
+    run: (_context, text) => {
+      // Every row is expired and can be revoked to free a slot.
+      expect(screen.getAllByText(text.expired)).toHaveLength(2)
+      expect(screen.getAllByRole('button', { name: text.revoke })).toHaveLength(2)
+      expect(screen.queryByRole('button', { name: text.mintSubmit })).toBeNull()
+    },
+  },
+  {
+    name: 'a refused mint over the token limit',
+    props: { tokens: [EXPIRED], problem: 'tokenLimit' },
+    run: (_context, text) => {
+      const alert = screen.getByRole('alert')
+      expect(alert).toHaveTextContent(text.tokenLimit)
+      // It shows under the form that raised it, and the form stays for a retry.
+      expect(within(screen.getByRole('form', { name: text.mintTitle })).getByRole('alert')).toBe(
+        alert,
+      )
     },
   },
   {
@@ -455,17 +499,18 @@ describe('GovueMcpAccess', () => {
       vi.setSystemTime(NOW)
     })
 
-    it('turns expired and stops counting against the limit', async () => {
-      setup({ tokens: [SOON], maxTokens: 1 })
+    it('turns expired, keeps its Revoke button and holds the limit as the app says', async () => {
+      setup({ tokens: [SOON], maxTokens: 1, limitReached: true })
       expect(screen.getByText(/You have reached the limit/)).toBeVisible()
       expect(screen.getByText('Active')).toBeVisible()
 
       vi.advanceTimersByTime(61_000)
       await nextTick()
 
-      expect(screen.queryByText(/You have reached the limit/)).toBeNull()
-      expect(screen.getByRole('button', { name: 'Create token' })).toBeEnabled()
+      // The expiry alone frees no slot: the server still counts the token.
+      expect(screen.getByText(/You have reached the limit/)).toBeVisible()
       expect(screen.getByText('Expired')).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Revoke' })).toBeEnabled()
     })
 
     it('starts waiting for a token that arrives after the mount', async () => {
@@ -478,7 +523,7 @@ describe('GovueMcpAccess', () => {
       await nextTick()
 
       expect(screen.getByText('Expired')).toBeVisible()
-      expect(screen.queryByText(/You have reached the limit/)).toBeNull()
+      expect(screen.getByRole('button', { name: 'Revoke' })).toBeVisible()
     })
 
     it('starts no timer without a live token and leaves none behind', () => {
@@ -493,10 +538,61 @@ describe('GovueMcpAccess', () => {
     })
   })
 
-  it('counts only live tokens against the limit', () => {
-    setup({ tokens: [ACTIVE, EXPIRED, REVOKED], maxTokens: 2 })
+  describe('the token limit', () => {
+    it('makes no count of its own: the form stays until the app says the limit is reached', () => {
+      setup({ tokens: [ACTIVE, ACTIVE, ACTIVE], maxTokens: 1 })
 
-    expect(screen.getByRole('button', { name: 'Create token' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Create token' })).toBeEnabled()
+      expect(screen.queryByText(/You have reached the limit/)).toBeNull()
+    })
+
+    it('shows the limit text in place of the form when the app sets limitReached', () => {
+      setup({ tokens: [EXPIRED], maxTokens: 1, limitReached: true })
+
+      expect(screen.getByText(/You have reached the limit of 1 tokens/)).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Create token' })).toBeNull()
+    })
+
+    it('words the 409 token_limit with the limit and keeps the form for a retry', () => {
+      setup({ tokens: [EXPIRED], problem: 'tokenLimit' })
+
+      expect(screen.getByRole('alert')).toHaveTextContent(/You hold 10 tokens that are not revoked/)
+      expect(screen.getByRole('button', { name: 'Create token' })).toBeEnabled()
+    })
+
+    it('lets the app word the reason through the token-limit slot', () => {
+      render(GovueMcpAccess, {
+        props: { ...BASE, tokens: [EXPIRED], problem: 'tokenLimit' },
+        slots: {
+          'token-limit':
+            '<template #token-limit="{ maxTokens }">Own reason {{ maxTokens }}</template>',
+        },
+        ...inLanguage('en'),
+      })
+
+      expect(screen.getByRole('alert')).toHaveTextContent('Own reason 10')
+      expect(screen.queryByText(/You hold 10 tokens/)).toBeNull()
+    })
+
+    it('does not show the reason for another problem', () => {
+      render(GovueMcpAccess, {
+        props: { ...BASE, problem: 'failed' },
+        slots: { 'token-limit': 'Own reason' },
+        ...inLanguage('en'),
+      })
+
+      expect(screen.getByRole('alert')).toHaveTextContent('The request failed. Try again.')
+      expect(screen.queryByText('Own reason')).toBeNull()
+    })
+
+    it('lets the owner revoke an expired token after the refusal', async () => {
+      const { user, emitted } = setup({ tokens: [EXPIRED], problem: 'tokenLimit' })
+
+      await user.click(screen.getByRole('button', { name: 'Revoke' }))
+      await user.click(await screen.findByRole('button', { name: 'Revoke token' }))
+
+      expect(emitted().revoke).toEqual([['tok-expired']])
+    })
   })
 
   describe('mint', () => {

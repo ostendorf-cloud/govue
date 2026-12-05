@@ -468,6 +468,8 @@ const deFormal: MessageTree = {
       problem: {
         failed: 'Die Anfrage ist fehlgeschlagen. Versuchen Sie es erneut.',
         rateLimited: 'Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut.',
+        tokenLimit:
+          'Das Token wurde nicht erstellt. Sie haben {n} Tokens, die nicht widerrufen sind, abgelaufene eingeschlossen. Widerrufen Sie eines und versuchen Sie es erneut.',
       },
     },
   },

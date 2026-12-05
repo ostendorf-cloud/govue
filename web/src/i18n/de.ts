@@ -447,6 +447,8 @@ const de: MessageTree = {
       problem: {
         failed: 'Die Anfrage ist fehlgeschlagen. Versuche es erneut.',
         rateLimited: 'Zu viele Anfragen. Warte einen Moment und versuche es erneut.',
+        tokenLimit:
+          'Das Token wurde nicht erstellt. Du hast {n} Tokens, die nicht widerrufen sind, abgelaufene eingeschlossen. Widerrufe eines und versuche es erneut.',
       },
     },
   },

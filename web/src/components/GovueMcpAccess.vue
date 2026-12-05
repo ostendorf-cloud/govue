@@ -20,7 +20,6 @@ import GovueSelect from './GovueSelect.vue'
 import { type HeadingLevel, headingTag } from './headingLevel'
 import {
   formatDay,
-  liveTokens,
   middleLifetime,
   tokenStatus,
   type McpBusy,
@@ -44,7 +43,9 @@ const props = withDefaults(
     scopes: readonly McpScope[]
     /** The tokens of the owner. This is the token status. */
     tokens: readonly McpToken[]
-    /** The limit of live tokens. Every app passes 10. */
+    /** The limit of tokens an owner holds, named in the limit texts. Every app passes
+     *  10. The component never counts against it: the server decides, see
+     *  `limitReached` and `problem`. */
     maxTokens: number
     /** The lifetimes in days the app allows. The form starts on the middle one. */
     lifetimes: readonly number[]
@@ -58,11 +59,27 @@ const props = withDefaults(
     headingLevel?: HeadingLevel
     /** The call of the app that is running. */
     busy?: McpBusy
-    /** The error of the app, mapped to one of two. */
+    /** The error of the app, mapped to one of three. `tokenLimit` is the 409
+     *  `token_limit` of a mint. */
     problem?: McpProblem
+    /**
+     * The owner holds as many tokens as the server counts against the limit, so
+     * the text replaces the form. The app sets it from its own count, which
+     * holds every token that is not revoked, an expired one included. The
+     * component makes no count of its own.
+     */
+    limitReached?: boolean
   }>(),
-  { secret: '', headingLevel: 2, busy: undefined, problem: undefined },
+  { secret: '', headingLevel: 2, busy: undefined, problem: undefined, limitReached: false },
 )
+
+defineSlots<{
+  /**
+   * The reason of a refused mint, for the problem `tokenLimit`. It replaces the
+   * default text, for an app that words the reason itself.
+   */
+  'token-limit'?: (props: { maxTokens: number }) => unknown
+}>()
 
 const emit = defineEmits<{
   /** The form was filled in and sent. The app mints the token. */
@@ -114,8 +131,9 @@ async function copy(target: CopyTarget, text: string): Promise<void> {
 // --- Tokens ---------------------------------------------------------------
 
 // The page clock of the token rows. A token that expires while the page stays
-// open turns expired and stops counting against the limit: one timer waits for
-// the nearest expiry and moves the clock, and nothing ticks otherwise.
+// open turns expired and gets its badge: one timer waits for the nearest expiry
+// and moves the clock, and nothing ticks otherwise. An expired token that is not
+// revoked still holds a slot on the server, so its row keeps the Revoke button.
 const now = ref(Date.now())
 let expiryTimer: ReturnType<typeof setTimeout> | undefined
 // The longest delay a timer takes. A later expiry waits in several steps.
@@ -142,9 +160,6 @@ watch(() => props.tokens, scheduleExpiry)
 onBeforeUnmount(() => {
   clearTimeout(expiryTimer)
 })
-
-const live = computed(() => liveTokens(props.tokens, now.value))
-const limitReached = computed(() => live.value >= props.maxTokens)
 
 const statusKinds: Record<McpTokenStatus, BadgeKind> = {
   active: 'success',
@@ -399,7 +414,7 @@ watch(
                 {{ t(`govue.mcp.tokens.status.${statusOf(token)}`) }}
               </GovueBadge>
               <GovueButton
-                v-if="statusOf(token) === 'active'"
+                v-if="statusOf(token) !== 'revoked'"
                 variant="secondary"
                 :disabled="busy === 'revoke'"
                 :aria-describedby="`mcp-token-${index}`"
@@ -467,7 +482,10 @@ watch(
             </p>
           </div>
           <p v-if="problem && lastAction === 'mint'" role="alert" class="text-sm text-danger-text">
-            {{ t(`govue.mcp.problem.${problem}`) }}
+            <slot v-if="problem === 'tokenLimit'" name="token-limit" :max-tokens="maxTokens">
+              {{ t('govue.mcp.problem.tokenLimit', { n: maxTokens }) }}
+            </slot>
+            <template v-else>{{ t(`govue.mcp.problem.${problem}`) }}</template>
           </p>
         </form>
 

@@ -54,9 +54,11 @@ repeated here.
   passes the endpoint, tools, scopes, tokens, `maxTokens` and `lifetimes`, owns every call and
   reports it through `busy`, `problem` and `secret`, and listens to `mint`, `revoke` and
   `secret-hidden`. The secret is a prop, shown once and never stored: hiding it drops it from the
-  page at once. The form starts on the middle lifetime, and the client blocks come from
-  `mcpClientBlocks.ts` with a placeholder only. Texts are `govue.mcp`. "The shared component" in
-  `docs/concepts/mcp-access.md` is the spec.
+  page at once. The card makes no limit count: the app sets `limitReached`, or reports the 409
+  as `problem="tokenLimit"` with an optional `token-limit` slot. Revoke shows for every token
+  that is not revoked, an expired one included. The form starts on the middle lifetime, and the
+  client blocks come from `mcpClientBlocks.ts` with a placeholder only. Texts are `govue.mcp`.
+  "The shared component" in `docs/concepts/mcp-access.md` is the spec.
 - `GovueHeader` takes its ground from the tokens `--color-header-bg`, `--color-header-border` and
   `--header-backdrop`, set in the theme file and filled by every theme and the generator. The prop
   `overlay` takes it out of the flow, transparent over a dark hero until `useScrolled` reports a

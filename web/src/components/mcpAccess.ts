@@ -39,8 +39,12 @@ export interface McpToken {
 /** The call of the app that is running. */
 export type McpBusy = 'mint' | 'revoke'
 
-/** The two ways an app maps its error. */
-export type McpProblem = 'failed' | 'rateLimited'
+/**
+ * The ways an app maps its error. `tokenLimit` is the 409 `token_limit` of a
+ * mint: the server counts every token that is not revoked, an expired one
+ * included.
+ */
+export type McpProblem = 'failed' | 'rateLimited' | 'tokenLimit'
 
 /** What the `mint` event carries. */
 export interface McpMint {
@@ -66,11 +70,6 @@ export function tokenStatus(token: McpToken, now: number): McpTokenStatus {
     return 'expired'
   }
   return 'active'
-}
-
-/** liveTokens counts the tokens that still open the endpoint. */
-export function liveTokens(tokens: readonly McpToken[], now: number): number {
-  return tokens.filter((token) => tokenStatus(token, now) === 'active').length
 }
 
 /**
