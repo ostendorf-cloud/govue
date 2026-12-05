@@ -153,8 +153,13 @@ repeated here.
   limit. `LegalConfig.Origin` makes them absolute and adds the locale forms, and `legalOrigin`
   and `GovueFooter`'s `legalOrigin` link the same origin. The favicon set and the boot script
   are optional there, and `Language`, `Redirects` and `Analytics` are refused.
-  `internal/htmlhead` holds the head tag scan that `themeboot` and app mode share.
-  "Frontend server" in the concept doc is the spec.
+  `internal/htmlhead` holds the head tag scan that `themeboot`, app mode and `InjectMeta` share.
+  `InjectMeta(build, name, value, files...)` writes one configured, public value as
+  `<meta name content>` right after the head tag, escaped for a double quoted attribute, for
+  `Config.Build`. An empty value injects nothing, a repeat of the same name, a file without a
+  head and a bad name or value are refused, and `readMeta(name)` of `web/src/index.ts` reads it.
+  `internal/overlay` is its file system, and `operator` keeps its own copy because it imports
+  `envconf` only. "Frontend server" in the concept doc is the spec.
 - `pow` issues and verifies stateless proof of work challenges, the ALTCHA shape, signed with
   HMAC-SHA-256 over a domain separator and the site name. Keys are at least 32 bytes, the first
   signs and all verify. Replay is limited by the expiry plus a single use `Seen`, by default a
