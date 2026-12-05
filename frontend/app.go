@@ -248,7 +248,7 @@ func newApp(cfg Config) (*Server, error) {
 	}
 
 	registry := metrics.NewRegistry()
-	srv := &Server{logger: cfg.Logger, health: health.New()}
+	srv := &Server{logger: cfg.Logger, health: health.New(), registry: registry}
 	srv.handler = publicChain(handler, notFound, cfg.Logger, security, metrics.NewHTTP(registry),
 		middleware.AccessLog{ClientIP: resolver})
 	srv.admin = adminHandler(srv.health, metrics.Handler(registry), cfg.Logger)

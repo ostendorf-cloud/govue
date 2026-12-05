@@ -74,9 +74,15 @@ func methodLabel(method string) string {
 	}
 }
 
+// Registry is the registry type NewRegistry returns. It is an alias, so a
+// package that hands a registry on, such as frontend.Server.Registry, names
+// it without importing client_golang, and every function here that takes a
+// prometheus.Registerer takes a *Registry.
+type Registry = prometheus.Registry
+
 // NewRegistry is a registry holding the Go runtime and process collectors,
 // the two every app wants and nothing more.
-func NewRegistry() *prometheus.Registry {
+func NewRegistry() *Registry {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(
 		collectors.NewGoCollector(),
