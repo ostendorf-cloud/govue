@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package overlay serves fixed content for some names of a file system and the
-// rest from the file system itself. It is what operator.Inject and
-// frontend.InjectMeta return. It is internal: the shape is shared, not a
-// contract.
+// rest from the file system itself. It is what frontend.InjectMeta returns.
+// operator.Inject keeps its own copy, because operator imports envconf only.
+// It is internal: the shape is shared, not a contract.
 package overlay
 
 import (
