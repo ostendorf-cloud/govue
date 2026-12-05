@@ -73,15 +73,6 @@ export function tokenStatus(token: McpToken, now: number): McpTokenStatus {
 }
 
 /**
- * liveTokens counts the tokens that still open the endpoint. It is not the
- * count of the limit: the server also counts an expired token that is not
- * revoked, and the component never decides the limit itself.
- */
-export function liveTokens(tokens: readonly McpToken[], now: number): number {
-  return tokens.filter((token) => tokenStatus(token, now) === 'active').length
-}
-
-/**
  * middleLifetime is the lifetime the form starts with: the middle one of the
  * list in the order the app passed it, the lower one of two when the count is
  * even, so the default never leans to the longer life. Decision 4.

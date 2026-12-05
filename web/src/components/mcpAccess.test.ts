@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { formatDay, liveTokens, middleLifetime, tokenStatus, type McpToken } from './mcpAccess'
+import { formatDay, middleLifetime, tokenStatus, type McpToken } from './mcpAccess'
 
 const NOW = Date.parse('2026-12-01T12:00:00Z')
 
@@ -38,19 +38,6 @@ describe('tokenStatus', () => {
 
   it('counts a time that is no date as not expired', () => {
     expect(tokenStatus(token({ expires: 'soon' }), NOW)).toBe('active')
-  })
-})
-
-describe('liveTokens', () => {
-  it('counts the active tokens only', () => {
-    const tokens = [
-      token({ id: 'a' }),
-      token({ id: 'b', expires: '2026-11-15T12:00:00Z' }),
-      token({ id: 'c', revoked: '2026-11-20T12:00:00Z' }),
-    ]
-
-    expect(liveTokens(tokens, NOW)).toBe(1)
-    expect(liveTokens([], NOW)).toBe(0)
   })
 })
 
