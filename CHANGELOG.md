@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.17.0](https://github.com/ostendorf-cloud/govue/compare/v0.16.0...v0.17.0) (2026-12-05)
+
+### Breaking Changes
+
+- **mcp-access:** take the token limit from the app ([#375](https://github.com/ostendorf-cloud/govue/pull/375))
+
+### Features
+
+- **frontend:** inject one configured value as a meta tag ([#378](https://github.com/ostendorf-cloud/govue/pull/378))
+- **frontend:** expose the metrics registry of the server ([#377](https://github.com/ostendorf-cloud/govue/pull/377))
+
+### Bug Fixes
+
+- **deps:** update module golang.org/x/crypto to v0.60.0 ([#373](https://github.com/ostendorf-cloud/govue/pull/373))
+
 ## [v0.16.0](https://github.com/ostendorf-cloud/govue/compare/v0.15.0...v0.16.0) (2026-12-04)
 
 ### Features
