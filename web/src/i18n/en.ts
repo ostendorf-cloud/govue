@@ -417,6 +417,8 @@ const en: MessageTree = {
       problem: {
         failed: 'The request failed. Try again.',
         rateLimited: 'Too many requests. Wait a moment and try again.',
+        tokenLimit:
+          'The token was not created. You hold {n} tokens that are not revoked, expired ones included. Revoke one and try again.',
       },
     },
   },
