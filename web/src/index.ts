@@ -88,6 +88,9 @@ export type {
   SolveFunction,
 } from './lib/pow'
 
+// The reader of a value that frontend.InjectMeta wrote into the page shell.
+export { readMeta } from './lib/meta'
+
 // The language layer: the plugin, the composables and the catalogue registry.
 export { createGovueI18n, languageKey, pickLocale, useGovueText, useLanguage } from './i18n/plugin'
 export type {

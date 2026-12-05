@@ -3170,6 +3170,50 @@ try {
     `GET /impressum`.
   - A test pins each rule, and turning each one off in a copy fails it. The prerendered site,
     `App` nil, keeps its answers, and a test pins them on the paths app mode answers otherwise.
+- One configured value for the page script, such as the website id of an analytics script, goes
+  through `frontend.InjectMeta(build, name, value, files...)`, and the Vue side reads it with
+  `readMeta(name)`. Each site used to rewrite `index.html` for this itself.
+
+  ```go
+  build, err := frontend.InjectMeta(dist, "analytics-website-id", os.Getenv("ANALYTICS_WEBSITE_ID"))
+  ```
+
+  - It is the shape of `operator.Inject` for a single plain string: it returns a build whose
+    files hold `<meta name="name" content="value">` right after the opening head tag, found by
+    `internal/htmlhead`, and it is meant for `Config.Build`. The files are `index.html` by
+    default, so it works for a prerendered site and for app mode alike. The page needs no
+    placeholder, so there is none to forget.
+  - The value is escaped with `html.EscapeString`, for a double quoted attribute, so a quote, an
+    ampersand or a bracket cannot leave it. The browser undoes the escape, and `readMeta` returns
+    the value as configured. A value that is not valid UTF-8 or holds a control character is
+    refused, never repaired, and so is a name outside 1 to 64 ASCII letters, digits, dots, dashes
+    and underscores, which keeps the name out of the markup without any escape.
+  - An empty value injects nothing. The call returns the build as it is, reads no file and is no
+    error, so an optional deployment value such as `ANALYTICS_WEBSITE_ID` is a plain call, and
+    `readMeta` returns `undefined` for it. A missing file and a file without a head element are
+    refused, because a value that was configured but never reached the page is a bug that
+    should stop the start, like the missing placeholder of `Inject`. An error names the name
+    and the file and never the value.
+  - A repeated injection is refused and never doubled. A file that already carries the tag this
+    function writes for the name makes the call fail, so two tags of one name never reach a
+    page, where a reader would take the first and ignore the second. The check looks for the
+    exact tag `InjectMeta` writes, not for a tag written by hand. Another name writes a second
+    tag, so several values are several calls in a row.
+  - The value is public by design. It is part of every page, in the cache and in a crawler's
+    copy. A secret never goes through it. The operator JSON and its fields stay with
+    `operator.Inject`, which keeps its placeholder and its own validation.
+  - `readMeta` is one function with no state: it looks at the head of the document, takes the
+    first tag with that exact name and returns its content, or `undefined` for a missing tag, an
+    empty content or no document at all, as in a prerender.
+  - Alternatives dropped. A field `Config.Meta` or `AppConfig.Meta` would be a second way next
+    to the build and tie the helper to the app mode, and the value of a prerendered page has the
+    same need. Rewriting the page with a placeholder, like `operator.Inject`, makes the page
+    carry a token that a build without the helper would serve as it is. Replacing a tag that is
+    already there would hide two code paths that set the same name.
+  - A test pins the escape with quotes, ampersands, markup and entities, the empty value, the
+    repeat, the refusals and the served shell of app mode, and `web/src/lib/meta.test.ts` pins
+    the reader. `operator` keeps its own copy of the overlay file system, since its rules allow
+    the standard library and `envconf` only.
 - What it does not do: the API server of a site, per request rendering, and in app mode server
   side rendering, per user content in `index.html` and a service worker.
 

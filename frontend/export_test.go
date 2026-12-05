@@ -10,3 +10,11 @@ var CanonicalPath = canonicalPath
 
 // HashedName exposes the cache rule of an asset name.
 var HashedName = hashedName
+
+// The refusals of InjectMeta, for errors.Is in the external tests.
+var (
+	ErrMetaName      = errMetaName
+	ErrMetaValue     = errMetaValue
+	ErrMetaNoHead    = errMetaNoHead
+	ErrMetaDuplicate = errMetaDuplicate
+)
