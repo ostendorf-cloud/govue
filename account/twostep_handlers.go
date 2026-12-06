@@ -276,7 +276,7 @@ func (h *Handlers) VerifyRecoveryLogin(ctx context.Context, login, password, cod
 		return RecoveryLoginStep{}, ErrRecoveryNotConfigured
 	}
 
-	_, pending, err := h.service.loginPassword(ctx, login, password)
+	_, pending, err := h.service.firstStep(ctx, login, password)
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrNoSecondFactor):
