@@ -261,6 +261,100 @@ func TestRegistration_AcceptsThreeLabelsAndTheMostValues(t *testing.T) {
 	}
 }
 
+func distinctValues(n int) []string {
+	values := make([]string, n)
+	for i := range values {
+		values[i] = string(rune('a' + i))
+	}
+	return values
+}
+
+func TestRegistration_WideLabel(t *testing.T) {
+	t.Parallel()
+
+	register := func(values []string, wide bool) error {
+		return panicError(t, func() {
+			NewCounterVec(prometheus.NewRegistry(), "demo_total", "Demo.",
+				Label{Name: "kind", Values: values, Wide: wide})
+		})
+	}
+
+	if err := register(distinctValues(MaxWideLabelValues), true); err != nil {
+		t.Fatalf("wide label at its bound: err = %v, want none", err)
+	}
+	if err := register(distinctValues(MaxWideLabelValues+1), true); !errors.Is(err, ErrInvalidLabels) {
+		t.Fatalf("wide label one past its bound: err = %v, want ErrInvalidLabels", err)
+	}
+	// Without the option the default cap is unchanged.
+	if err := register(distinctValues(MaxLabelValues), false); err != nil {
+		t.Fatalf("default label at the cap: err = %v, want none", err)
+	}
+	if err := register(distinctValues(MaxLabelValues+1), false); !errors.Is(err, ErrInvalidLabels) {
+		t.Fatalf("default label one past the cap: err = %v, want ErrInvalidLabels", err)
+	}
+	// Wide lifts the count only: the other rules still hold.
+	if err := panicError(t, func() {
+		NewCounterVec(prometheus.NewRegistry(), "demo_total", "Demo.",
+			Label{Name: "kind", Values: []string{"x", "x"}, Wide: true})
+	}); !errors.Is(err, ErrInvalidLabels) {
+		t.Fatalf("wide repeated value: err = %v, want ErrInvalidLabels", err)
+	}
+	if err := panicError(t, func() {
+		NewCounterVec(prometheus.NewRegistry(), "demo_total", "Demo.",
+			Label{Name: "user", Values: []string{"x"}, Wide: true})
+	}); !errors.Is(err, ErrForbiddenLabel) {
+		t.Fatalf("wide forbidden name: err = %v, want ErrForbiddenLabel", err)
+	}
+}
+
+func TestNewHistogram(t *testing.T) {
+	t.Parallel()
+
+	registry := prometheus.NewRegistry()
+	observe := NewHistogram(registry, "demo_body_bytes", "Body size.", []float64{10, 100})
+	observe(5)
+	observe(50)
+
+	const want = `
+# HELP demo_body_bytes Body size.
+# TYPE demo_body_bytes histogram
+demo_body_bytes_bucket{le="10"} 1
+demo_body_bytes_bucket{le="100"} 2
+demo_body_bytes_bucket{le="+Inf"} 2
+demo_body_bytes_sum 55
+demo_body_bytes_count 2
+`
+	if err := testutil.GatherAndCompare(registry, strings.NewReader(want), "demo_body_bytes"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewHistogram_DefaultBuckets(t *testing.T) {
+	t.Parallel()
+
+	registry := prometheus.NewRegistry()
+	NewHistogram(registry, "demo_job_duration_seconds", "Job time.", nil)(0.01)
+
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := len(families[0].GetMetric()[0].GetHistogram().GetBucket())
+	if want := len(prometheus.DefBuckets); got != want {
+		t.Fatalf("buckets = %d, want %d", got, want)
+	}
+}
+
+func TestNewHistogram_DuplicateNamePanics(t *testing.T) {
+	t.Parallel()
+
+	registry := prometheus.NewRegistry()
+	NewHistogram(registry, "demo_seconds", "Demo.", nil)
+	if err := panicError(t, func() { NewHistogram(registry, "demo_seconds", "Demo.", nil) }); err == nil {
+		t.Fatal("a second registration of the same name did not panic")
+	}
+}
+
 func TestRegistration_DuplicateNamePanics(t *testing.T) {
 	t.Parallel()
 

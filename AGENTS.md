@@ -383,7 +383,9 @@ task example:build   # compile the example application
   `NewHistogramVec`, never through `client_golang`. A counter is named
   `<app>_<noun>_<verb>_total`, snake case, the repository name as prefix. The shared names
   `http_*`, `analytics_*` and `mail_*` keep none. A label has a declared value set, a value outside
-  it is `other`, and a metric has at most three labels of about five values. Never a label: user,
+  it is `other`, and a metric has at most three labels of about five values, at most ten. A closed
+  set that is larger by nature sets `Label.Wide`, up to 30 values, and no other rule changes. A
+  histogram with no label is `metrics.NewHistogram`. Never a label: user,
   tenant, account, token, secret id, key, email, IP, path or error text. Registration panics on
   such a name. `metrics.WrapSender` counts `mail_messages_total{result}` with `ok`, `error`,
   `refused`. "Application metrics" in the concept doc is the spec.

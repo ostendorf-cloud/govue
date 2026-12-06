@@ -23,6 +23,10 @@ const (
 	// Other. The rule is about five. The cap is a hard stop for a set that
 	// has grown into a free text column.
 	MaxLabelValues = 10
+	// MaxWideLabelValues is the most values a label may declare when it sets
+	// Label.Wide, not counting Other. It is for a closed set that is larger
+	// than MaxLabelValues by nature, never for free text.
+	MaxWideLabelValues = 30
 )
 
 // ErrForbiddenLabel means a label name is one that would hold an unbounded or
@@ -55,8 +59,14 @@ type Label struct {
 	// forbidden word, see ErrForbiddenLabel, is refused.
 	Name string
 	// Values is the closed set of values, at most MaxLabelValues, none empty,
-	// none repeated, and not Other.
+	// none repeated, and not Other. With Wide it is at most
+	// MaxWideLabelValues.
 	Values []string
+	// Wide lifts the cap on Values from MaxLabelValues to MaxWideLabelValues.
+	// It is off by default and a deliberate choice for one closed set that is
+	// larger than the rule of about five values, such as the kinds of a
+	// service. Every other rule of a declaration still applies.
+	Wide bool
 }
 
 // labelSet is the checked form of a declaration.
@@ -90,9 +100,13 @@ func newLabelSet(metric string, labels []Label) *labelSet {
 			panic(fmt.Errorf("%w: %s repeats label %q", ErrInvalidLabels, metric, label.Name))
 		}
 		seen[label.Name] = struct{}{}
-		if len(label.Values) == 0 || len(label.Values) > MaxLabelValues {
+		limit := MaxLabelValues
+		if label.Wide {
+			limit = MaxWideLabelValues
+		}
+		if len(label.Values) == 0 || len(label.Values) > limit {
 			panic(fmt.Errorf("%w: %s label %q needs 1 to %d values, got %d",
-				ErrInvalidLabels, metric, label.Name, MaxLabelValues, len(label.Values)))
+				ErrInvalidLabels, metric, label.Name, limit, len(label.Values)))
 		}
 		values := make(map[string]struct{}, len(label.Values))
 		for _, value := range label.Values {
@@ -219,12 +233,28 @@ type HistogramVec struct {
 // `_bytes`.
 func NewHistogramVec(registry prometheus.Registerer, name, help string, buckets []float64, labels ...Label) *HistogramVec {
 	set := newLabelSet(name, labels)
+	vec := prometheus.NewHistogramVec(histogramOpts(name, help, buckets), set.names)
+	registry.MustRegister(vec)
+	return &HistogramVec{vec: vec, labels: set}
+}
+
+// histogramOpts is the bucket handling both histogram helpers share: nil
+// buckets mean prometheus.DefBuckets.
+func histogramOpts(name, help string, buckets []float64) prometheus.HistogramOpts {
 	if buckets == nil {
 		buckets = prometheus.DefBuckets
 	}
-	vec := prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: name, Help: help, Buckets: buckets}, set.names)
-	registry.MustRegister(vec)
-	return &HistogramVec{vec: vec, labels: set}
+	return prometheus.HistogramOpts{Name: name, Help: help, Buckets: buckets}
+}
+
+// NewHistogram registers a histogram with no labels into registry and returns
+// the function that records one observation. The buckets and the name rules
+// are those of NewHistogramVec. A name that is already registered panics, like
+// NewCounter does.
+func NewHistogram(registry prometheus.Registerer, name, help string, buckets []float64) func(v float64) {
+	histogram := prometheus.NewHistogram(histogramOpts(name, help, buckets))
+	registry.MustRegister(histogram)
+	return histogram.Observe
 }
 
 // Observe records v in the series of values.
