@@ -35,10 +35,22 @@ into the served page. Rules for changing it. "Operator data of the legal pages" 
   `html.EscapeString`, for a double quoted attribute. `Fill` is `html.EscapeString` of one value,
   for a text node. Never concatenate a field into markup any other way. The placeholder of
   `Inject` must sit inside a quoted attribute, and the doc of `Inject` says so. It does not check
-  this. A token of `Fill` must sit in text, never in an attribute, a script or a style.
+  this. A field token of `Fill` must sit in text, never in an attribute, a script or a style.
+  The two `_HREF` derived tokens are the exception: they belong in a double quoted attribute, and
+  `Fill` does not check the position, like `Inject`. Never use them in text, in an unquoted
+  attribute, a script or a style.
 - `Fill` scans once and never fills a value again. The tokens are `__GOVUE_OPERATOR_<NAME>__`,
   with `BEGIN_` and `END_` around an optional line, and the names are the JSON tags in upper
   snake case. A rename of a JSON tag renames its token and breaks every site.
+- Three derived tokens sit in `derivedTokens`, a second table next to `fillFields`, and have no
+  line: `EMAIL_HREF` (`mailto:` and the address percent encoded, then `html.EscapeString`),
+  `PHONE_HREF` (`tel:` and the ASCII digits of the phone, a leading `+` kept) and
+  `CONTENT_RESPONSIBLE_OR_NAME` (the content responsible, else the name, escaped for text).
+  `PHONE_HREF` is refused when the phone is set and has no digit, and outside the `PHONE` line
+  when the phone is empty. The percent encoder keeps letters, digits, `-._~` and `@` and nothing
+  else, so a value never changes the scheme. An error names the rule, never a value or a part of
+  it. A new derived token joins the table, with a test per refusal, and its name is a contract
+  with every site like a field token.
 - `Inject` refuses an invalid operator and a file without the placeholder. `Fill` refuses an
   invalid operator, a file without a token and every malformed or unknown token or line. `Fill`
   refuses a value holding `__GOVUE_OPERATOR_`, naming the variable and never the value. Never

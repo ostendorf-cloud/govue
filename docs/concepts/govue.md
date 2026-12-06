@@ -2738,6 +2738,25 @@ try {
   closed. A typo in a token would show a raw token to every visitor, which is worse than no
   start. The error names the file and never a value. `Fill(build, files...)` takes
   `index.html` by default, like `Inject`.
+- Three derived tokens come on top of the field tokens, from the owner decision of 2026-12-06:
+  fixed names, no parser and no filter syntax. They sit in a second table, and the field tokens
+  and lines keep their meaning.
+  - `__GOVUE_OPERATOR_EMAIL_HREF__` is `mailto:` and the address, every byte but letters, digits,
+    `-._~` and `@` percent encoded, then `html.EscapeString`. It is for a double quoted
+    attribute, such as `<a href="__GOVUE_OPERATOR_EMAIL_HREF__">`. The fixed scheme and the
+    encoding keep a value from changing the scheme or leaving the attribute, and the escape keeps
+    both quote styles safe. `Fill` does not check the position, like `Inject`.
+  - `__GOVUE_OPERATOR_PHONE_HREF__` is `tel:` and the ASCII digits of the phone, a leading `+`
+    kept, for the same position. It belongs inside the `PHONE` line. It is refused when the phone
+    is set and holds no digit, and outside that line when the phone is empty, since a link with
+    no target is worse than no start. A digit in brackets, such as the 0 of `+49 (0) 30`, stays
+    in the number, so a site writes the phone in the form it wants dialled.
+  - `__GOVUE_OPERATOR_CONTENT_RESPONSIBLE_OR_NAME__` is the content responsible, or the name
+    when that is empty, escaped for a text node. The line "responsible for the content" then
+    always shows, with the name as the fallback.
+  - Every refusal names the rule and never a value. `web/example/` shows the three tokens in its
+    operator block, and `operator.ts` mirrors them for the browser, with the same cases as the
+    Go tests.
 - `Fill` and `Inject` compose on one file in either order and give one overlay over the
   build, not one per call. The meta tag stays for the site's script, which renders the same
   lines in the browser, and the text is there without it.
@@ -2767,7 +2786,9 @@ try {
   escape context per position and a language to learn, where a fixed token per field has one
   escape, the text node. A comment as the marker would vanish from a minified build, and a
   marker attribute would need an HTML parser to find the element. A line kept with an empty
-  value would leave a label with nothing after it.
+  value would leave a label with nothing after it. A filter syntax in the token, such as a
+  pipe to a URL escape or a fallback operand, would need a parser and a second escape context
+  per token, where three fixed tokens have each their own escape and a test per refusal.
 
 ### Build time pre-rendering
 

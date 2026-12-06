@@ -125,6 +125,17 @@ func TestFrontendFillsTheOperator(t *testing.T) {
 			if strings.Contains(block, "<b>") {
 				t.Errorf("%s: a value reached the markup: %s", target, block)
 			}
+			// The derived tokens: both links, and the name in the place of
+			// the content responsible, which the fixture leaves empty.
+			for _, want := range []string{
+				`<a href="mailto:operator@example.com">`,
+				`<a href="tel:+00123456">`,
+				html.EscapeString(op.Name) + `</p>`,
+			} {
+				if !strings.Contains(block, want) {
+					t.Errorf("%s: the block lacks %s:\n%s", target, want, block)
+				}
+			}
 			// The meta path still carries the same operator.
 			_, rest, _ := strings.Cut(got, `<meta name="operator" content="`)
 			attr, _, _ := strings.Cut(rest, `">`)
