@@ -3097,6 +3097,11 @@ try {
     a file download in front of `Handler`, after `New`, because it wraps the server's handler.
     The accessor needs no second registry and no rule for a registry that two servers share, which
     would register `http_requests_total` twice and panic.
+  - A route the site serves in front of `Handler` counts through `Server.HTTPMiddleware()`, the
+    request metrics of the public chain, in both modes. A second `metrics.NewHTTP` on `Registry()`
+    panics, and one on another registry is never scraped. The site wraps only its own route, on its
+    own mux, so `r.Pattern` is the route pattern and never the raw path. A request that `Handler`
+    answers is already counted and is not wrapped again.
   - A site registers each name once, right after `New`. The names `http_*`, the Go and process
     collectors and `analytics_views_dropped_total` are the frontend's, and a second registration
     of one panics like any duplicate.
