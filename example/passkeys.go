@@ -66,7 +66,11 @@ func (a *app) buildPasskeys(accounts account.Store) error {
 		// The same origins the CSRF protector and the account handlers trust.
 		TrustedOrigins: a.cfg.allowedOrigins,
 		AllowPlainHTTP: a.cfg.allowPlainHTTP,
-		Now:            a.cfg.now,
+		// The passkey second step of the two step login reads and finishes
+		// the pending login through the account handlers, which set it up
+		// before this function runs.
+		SecondStep: a.accounts,
+		Now:        a.cfg.now,
 	})
 	if err != nil {
 		// The RP id is PASSKEY_RP_ID and the origins are ALLOWED_ORIGINS.
@@ -127,6 +131,10 @@ func (a *app) mountPasskeys(mux *http.ServeMux, route func(http.Handler) http.Ha
 	mux.Handle("POST "+passkeyPrefix+"/register/finish", checked(a.passkeys.RegisterFinish()))
 	mux.Handle("POST "+passkeyPrefix+"/login/begin", checked(a.passkeys.LoginBegin()))
 	mux.Handle("POST "+passkeyPrefix+"/login/finish", checked(a.passkeys.LoginFinish()))
+	// The passkey second step of the two step login, behind the same limit
+	// and chain: second-factor/begin and second-factor/finish.
+	mux.Handle("POST "+passkeyPrefix+"/second-factor/begin", checked(a.passkeys.SecondFactorBegin()))
+	mux.Handle("POST "+passkeyPrefix+"/second-factor/finish", checked(a.passkeys.SecondFactorFinish()))
 	mux.Handle("GET "+passkeyPrefix, route(a.passkeys.List()))
 	mux.Handle("POST "+passkeyPrefix+"/delete", route(a.passkeys.Delete()))
 }

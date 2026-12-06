@@ -44,6 +44,11 @@ func (a *app) buildAccounts() error {
 	// Every reader of a login goes through this wrapper.
 	logins := newRenamedLogins(accounts)
 	a.accountStore = logins
+	a.recovery = accounttest.NewMemoryRecoveryStore()
+	pending, err := account.NewMemoryPendingStore(account.MemoryPendingConfig{Now: a.cfg.now})
+	if err != nil {
+		return fmt.Errorf("example: pending login store: %w", err)
+	}
 	service, err := account.NewService(account.ServiceConfig{
 		Store:  logins,
 		Hasher: hasher,
@@ -55,6 +60,21 @@ func (a *app) buildAccounts() error {
 		},
 		Logger: a.logger,
 		Now:    a.cfg.now,
+		// The pending logins of the two step login live in memory, on one
+		// replica. A product with several replicas sets a shared store.
+		Pending: pending,
+		// Recovery codes are on. A password step alone never signs in:
+		// AllowPasswordOnly stays off, so an account with no second factor
+		// gets 403 no_second_factor.
+		Recovery: a.recovery,
+		// The passkey store is built after the service, so the lookup reads it
+		// when called. Without PASSKEY_RP_ID no account holds a passkey.
+		HasPasskey: a.hasPasskey,
+		OnRecoveryCodeUsed: func(ctx context.Context, _ account.Identity, left int) {
+			// The owner hears about it through a channel of the product. The
+			// line holds the count and no code and no login.
+			a.logger.InfoContext(ctx, "recovery code used", "codes_left", left)
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("example: account service: %w", err)
@@ -81,6 +101,9 @@ func (a *app) buildAccounts() error {
 		// The wrong password budget of an account, shared with the account
 		// page below: one limiter value, one budget.
 		AccountLimiter: a.accountLimiter,
+		// The pending login cookie follows the passkey cookies: a plain HTTP
+		// loopback development drops the prefix and Secure.
+		AllowPlainHTTP: a.cfg.allowPlainHTTP,
 	})
 	if err != nil {
 		return fmt.Errorf("example: account handlers: %w", err)
@@ -187,16 +210,42 @@ func (a *app) startSession(ctx context.Context, w http.ResponseWriter, r *http.R
 	return err
 }
 
+// hasPasskey is ServiceConfig.HasPasskey: whether the account holds a passkey.
+// It is false for every account while passkeys are off.
+func (a *app) hasPasskey(ctx context.Context, accountID string) (bool, error) {
+	if a.passkeyStore == nil {
+		return false, nil
+	}
+	creds, err := a.passkeyStore.Credentials(ctx, accountID)
+	if err != nil {
+		return false, fmt.Errorf("example: passkey lookup: %w", err)
+	}
+
+	return len(creds) > 0, nil
+}
+
 // mountAccounts registers the account routes. route is the chain every
 // handler runs in, and checked adds the stricter limit in front of the routes
 // that check a password: login, TOTP confirmation, password change and signup.
 // A guess costs an Argon2id derivation and the hasher has few slots, so one
 // client must not be able to use them all.
 //
+// The two step login sits next to the one shot login, which stays as it is:
+// login/password, login/totp, login/recovery and recovery-codes under the
+// account prefix. Each checks a password or a code, so each runs in checked.
+// The recovery routes are mounted only when a recovery store is configured.
+// The passkey second step is mounted with the passkey routes.
+//
 // Signup is mounted only when the application opens registration, which is
 // the product's decision. A closed signup is a route that does not exist.
 func (a *app) mountAccounts(mux *http.ServeMux, route, checked func(http.Handler) http.Handler) {
 	mux.Handle("POST "+accountPrefix+"/login", checked(a.accounts.Login()))
+	mux.Handle("POST "+accountPrefix+"/login/password", checked(a.accounts.LoginPassword()))
+	mux.Handle("POST "+accountPrefix+"/login/totp", checked(a.accounts.LoginTOTP()))
+	if a.recovery != nil {
+		mux.Handle("POST "+accountPrefix+"/login/recovery", checked(a.accounts.LoginRecovery()))
+		mux.Handle("POST "+accountPrefix+"/recovery-codes", checked(a.accounts.ReplaceRecoveryCodes()))
+	}
 	mux.Handle("POST "+accountPrefix+"/confirm", checked(a.accounts.ConfirmTOTP()))
 	mux.Handle("POST "+accountPrefix+"/password", checked(a.accounts.ChangePassword()))
 	mux.Handle("POST "+accountPrefix+"/logout", route(a.accounts.Logout()))
