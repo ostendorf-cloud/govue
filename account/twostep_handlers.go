@@ -276,7 +276,7 @@ func (h *Handlers) VerifyRecoveryLogin(ctx context.Context, login, password, cod
 		return RecoveryLoginStep{}, ErrRecoveryNotConfigured
 	}
 
-	step, err := h.service.LoginPassword(ctx, login, password)
+	_, pending, err := h.service.loginPassword(ctx, login, password)
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrNoSecondFactor):
@@ -284,7 +284,7 @@ func (h *Handlers) VerifyRecoveryLogin(ctx context.Context, login, password, cod
 	default:
 		return RecoveryLoginStep{}, err
 	}
-	if step.Pending == "" {
+	if pending == "" {
 		// AllowPasswordOnly signed in an account without a second factor.
 		// A recovery code stands in for a second factor, so there is none
 		// to use here.
@@ -293,7 +293,7 @@ func (h *Handlers) VerifyRecoveryLogin(ctx context.Context, login, password, cod
 
 	// The hold tells the account and the binding of the pending login before
 	// an attempt of it is spent.
-	held, err := h.service.holdPending(ctx, step.Pending)
+	held, err := h.service.holdPending(ctx, pending)
 	if err != nil {
 		return RecoveryLoginStep{}, err
 	}
