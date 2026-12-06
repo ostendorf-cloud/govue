@@ -130,7 +130,10 @@ repeated here.
   HTML escaped JSON into the meta tag a placeholder marks, and refuses a build without the
   placeholder. `Fill` writes each value HTML escaped into the text of a page in place of the
   token `__GOVUE_OPERATOR_<NAME>__`, removes an optional line between `BEGIN_` and `END_`
-  tokens when its value is empty, and refuses a page with no token or a malformed one. Both
+  tokens when its value is empty, and refuses a page with no token or a malformed one. Three
+  derived tokens have no line: `EMAIL_HREF` and `PHONE_HREF` (`mailto:` and `tel:` targets for a
+  double quoted attribute, `PHONE_HREF` refused for a phone with no digit or outside the `PHONE`
+  line while the phone is empty) and `CONTENT_RESPONSIBLE_OR_NAME` (text). Both
   compose on one file. It imports `envconf` only. `example/` wires both with
   `OPERATOR_PAGES=true`, the prerender of `web/example/` writes the tokens only with the same
   switch, and the frontend refuses a build with tokens while it is off.
