@@ -48,7 +48,10 @@ export type {
   OidcLinkResult,
   OidcProvider,
   PasswordChangeResult,
+  PasswordStepResult,
   Passkey,
+  RecoveryCodesResult,
+  RecoveryLoginResult,
   RevokeResult,
   SignupResult,
 } from './api/account'
@@ -205,6 +208,7 @@ export { default as GovuePasskeyButton } from './components/GovuePasskeyButton.v
 export { default as GovuePasswordForm } from './components/GovuePasswordForm.vue'
 export { default as GovuePage } from './components/GovuePage.vue'
 export type { PageWidth } from './components/GovuePage.vue'
+export { default as GovueRecoveryCodes } from './components/GovueRecoveryCodes.vue'
 export { default as GovueSelect } from './components/GovueSelect.vue'
 export { default as GovueSignupForm } from './components/GovueSignupForm.vue'
 export { default as GovueSkeleton } from './components/GovueSkeleton.vue'

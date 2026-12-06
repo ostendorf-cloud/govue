@@ -24,8 +24,12 @@ const props = withDefaults(
      * 'include'. The challenge cookie is SameSite=Strict and host only.
      */
     client: ApiClient
-    /** What the button does: log in with a passkey or add one to the account. */
-    mode: 'login' | 'enrol'
+    /**
+     * What the button does: log in with a passkey, add one to the account, or
+     * finish a pending login of the two step login with a passkey (`second`,
+     * after the password step).
+     */
+    mode: 'login' | 'enrol' | 'second'
     /** The label of a new passkey, enrolment only. Sent as it is. */
     name?: string
     /** The route prefix, relative to the client's base URL. */
@@ -36,7 +40,7 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  /** A login went through (mode login) or a passkey was added (mode enrol). */
+  /** A login went through (mode login or second) or a passkey was added (mode enrol). */
   success: [result: LoginResult | Passkey]
   /** The person dismissed the prompt. Nothing changed. */
   cancelled: []
@@ -75,7 +79,12 @@ async function run(): Promise<void> {
     return
   }
   try {
-    const result = props.mode === 'enrol' ? await passkey.enrol(props.name) : await passkey.login()
+    const result =
+      props.mode === 'enrol'
+        ? await passkey.enrol(props.name)
+        : props.mode === 'second'
+          ? await passkey.secondStep()
+          : await passkey.login()
     if (result === undefined) {
       emit('cancelled')
       return
@@ -102,7 +111,7 @@ async function run(): Promise<void> {
       loading-label=""
       @click="run"
     >
-      {{ t(mode === 'enrol' ? 'govue.passkey.enrol.label' : 'govue.passkey.login.label') }}
+      {{ t(`govue.passkey.${mode}.label`) }}
     </GovueButton>
 
     <!-- One live region that is always there, so a screen reader hears a

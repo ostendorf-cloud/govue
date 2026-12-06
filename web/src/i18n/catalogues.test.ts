@@ -102,7 +102,7 @@ const INFORMAL_PRONOUN = /(^|[^\p{L}])(du|dein\p{L}*|dir|dich)(?=$|[^\p{L}])/iu
  * capital form that is a verb, as in "Versuche es erneut."
  */
 const INFORMAL_IMPERATIVE =
-  /(^|[^\p{L}])(versuche|prüfe|lade|melde|fülle|nutze|stimme|bewahre|füge|gib|warte|sende|schreibe|kopiere|markiere|widerrufe|ersetze|Prüfe|Lade|Melde|Fülle|Nutze|Bewahre|Füge|Gib|Warte|Sende|Schreibe|Kopiere|Markiere|Widerrufe|Ersetze|Versuche es)(?=$|[^\p{L}])/u
+  /(^|[^\p{L}])(versuche|prüfe|lade|melde|fülle|nutze|stimme|bewahre|füge|gib|warte|sende|schreibe|kopiere|markiere|widerrufe|ersetze|speichere|Speichere|Prüfe|Lade|Melde|Fülle|Nutze|Bewahre|Füge|Gib|Warte|Sende|Schreibe|Kopiere|Markiere|Widerrufe|Ersetze|Versuche es)(?=$|[^\p{L}])/u
 
 describe('formal catalogues', () => {
   it('are no language of their own', () => {

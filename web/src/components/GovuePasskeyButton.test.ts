@@ -43,7 +43,7 @@ function installBrowser() {
 /** setup renders and waits one tick: the button appears after mount. */
 async function setup(
   routes: Record<string, () => Response | Promise<Response>>,
-  props: { mode: 'login' | 'enrol'; name?: string; disabled?: boolean },
+  props: { mode: 'login' | 'enrol' | 'second'; name?: string; disabled?: boolean },
   global: Record<string, unknown> = {},
 ) {
   const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
@@ -132,6 +132,28 @@ describe('GovuePasskeyButton', () => {
     await waitFor(() => expect(emitted().success).toHaveLength(1))
     expect(emitted().success[0]).toEqual([{ login: 'person@example.com' }])
     expect(browser.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('runs the second step of a login and emits the answer', async () => {
+    const user = userEvent.setup()
+    const { emitted, fetchMock } = await setup(
+      {
+        'POST /account/passkeys/second-factor/begin': () =>
+          answer(200, { public_key: { challenge: CHALLENGE } }),
+        'POST /account/passkeys/second-factor/finish': () =>
+          answer(200, { login: 'person@example.com' }),
+      },
+      { mode: 'second' },
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Use a passkey' }))
+
+    await waitFor(() => expect(emitted().success).toHaveLength(1))
+    expect(emitted().success[0]).toEqual([{ login: 'person@example.com' }])
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/account/passkeys/second-factor/begin',
+      '/api/v1/account/passkeys/second-factor/finish',
+    ])
   })
 
   it('is busy while the ceremony runs and announces it', async () => {
