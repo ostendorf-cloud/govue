@@ -558,6 +558,90 @@ func TestRun_brokenSite(t *testing.T) {
 	}
 }
 
+// refusingStore is a [page.Store] that fails the test on every call.
+type refusingStore struct{ t *testing.T }
+
+func (s refusingStore) LoginTaken(context.Context, string) (bool, error) {
+	s.t.Helper()
+	s.t.Fatal("the identity checks called Store.LoginTaken")
+
+	return false, nil
+}
+
+func (s refusingStore) SetLogin(context.Context, string, string, string) error {
+	s.t.Helper()
+	s.t.Fatal("the identity checks called Store.SetLogin")
+
+	return nil
+}
+
+func (s refusingStore) QueueDeletion(context.Context, string, page.TokenHash, time.Time) (bool, time.Time, error) {
+	s.t.Helper()
+	s.t.Fatal("the identity checks called Store.QueueDeletion")
+
+	return false, time.Time{}, nil
+}
+
+func (s refusingStore) ClearDeletion(context.Context, page.TokenHash, time.Time) (string, error) {
+	s.t.Helper()
+	s.t.Fatal("the identity checks called Store.ClearDeletion")
+
+	return "", nil
+}
+
+func (s refusingStore) ClaimDeletions(context.Context, time.Time, int, time.Duration) ([]string, error) {
+	s.t.Helper()
+	s.t.Fatal("the identity checks called Store.ClaimDeletions")
+
+	return nil, nil
+}
+
+func (s refusingStore) DeleteAccount(context.Context, string, time.Time) error {
+	s.t.Helper()
+	s.t.Fatal("the identity checks called Store.DeleteAccount")
+
+	return nil
+}
+
+// refusingSender is a [mail.Sender] that fails the test on every send.
+type refusingSender struct{ t *testing.T }
+
+func (s refusingSender) Send(context.Context, mail.Message) error {
+	s.t.Helper()
+	s.t.Fatal("the identity checks sent a mail")
+
+	return nil
+}
+
+// A site with no deletion store, no deletion mail, no session and no sign in
+// path passes RunIdentities, which calls none of them.
+func TestRunIdentities_siteWithoutDeletion(t *testing.T) {
+	t.Parallel()
+
+	var ran []string
+
+	pagetest.RunIdentities(t, pagetest.Harness{
+		NewSite: func(t *testing.T) pagetest.Site {
+			s := newMemorySite(t)
+			s.Config.Store = refusingStore{t: t}
+			s.Config.Sender = refusingSender{t: t}
+			s.Config.DeleteData = nil
+			s.Config.RevokeURL = ""
+			s.Config.Texts = page.Texts{}
+			s.SessionRequest = nil
+			s.SignIn = nil
+
+			ran = append(ran, t.Name())
+
+			return s
+		},
+	})
+
+	if len(ran) != 4 {
+		t.Errorf("RunIdentities ran %d checks, want the 4 identity checks: %v", len(ran), ran)
+	}
+}
+
 // A config without DeleteData skips the deletion checks and keeps the store
 // checks.
 func TestRun_memorySiteWithoutDeletion(t *testing.T) {
