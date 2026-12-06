@@ -150,6 +150,15 @@ type rig struct {
 	drops atomic.Int64
 }
 
+// dropTime removes the top level time attribute. A nanosecond timestamp can
+// hold any digit run, such as 4711, and would trip the substring leak checks.
+func dropTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
+}
+
 // newRig builds an enabled client. tune changes the config and the options
 // before New runs.
 func newRig(t *testing.T, tune func(*Config, *Options, *fakeUmami)) *rig {
@@ -158,7 +167,7 @@ func newRig(t *testing.T, tune func(*Config, *Options, *fakeUmami)) *rig {
 	cfg := Config{URL: testURL, WebsiteID: testID, QueueSize: 16}
 	opts := Options{
 		Hostname:   testHost,
-		Logger:     slog.New(slog.NewJSONHandler(r.logs, nil)),
+		Logger:     slog.New(slog.NewJSONHandler(r.logs, &slog.HandlerOptions{ReplaceAttr: dropTime})),
 		HTTPClient: &http.Client{Transport: r.fake},
 		Now:        r.clock.Now,
 		OnDrop:     func() { r.drops.Add(1) },

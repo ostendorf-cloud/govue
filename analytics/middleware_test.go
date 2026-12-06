@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -404,6 +405,23 @@ func TestURLOptionNamesViewsWithoutPattern(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRigLoggerHasNoTimeAndKeepsLoggedValues(t *testing.T) {
+	r := newRig(t, nil)
+	r.c.logger.Warn("probe", "path", "/notes/4711", "query", "token=zz", "group", slog.GroupValue(slog.String("time", "kept")))
+	lines := r.logs.lines(t)
+	if len(lines) != 1 {
+		t.Fatalf("log lines = %v, want one", lines)
+	}
+	if _, ok := lines[0]["time"]; ok {
+		t.Errorf("log line holds a time: %v", lines[0])
+	}
+	for _, leak := range []string{"4711", "token", "kept"} {
+		if !strings.Contains(r.logs.String(), leak) {
+			t.Errorf("leak check misses %q", leak)
+		}
 	}
 }
 
