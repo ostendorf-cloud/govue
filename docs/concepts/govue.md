@@ -2665,8 +2665,10 @@ try {
   without the tokens when it is set. The site writes the tokens next to the markup of the line,
   with no space between, so a removed line leaves no gap. A required field has no line.
 - `Fill` replaces each token with `html.EscapeString` of the value, the escape of a text node.
-  It scans once, so a value that holds a token is never filled again. Lines do not nest. It
-  refuses an invalid operator, a missing file, a file with no token, an unknown token, a token
+  It scans once, so a value is never filled again. Lines do not nest. It refuses a value that
+  holds `__GOVUE_OPERATOR_`, because `Inject` may have written that value into the meta tag of
+  the same page, where `Fill` would read it as a token. It refuses an invalid operator, a
+  missing file, a file with no token, an unknown token, a token
   that is not closed or holds anything but `A` to `Z`, digits and `_`, a line around a
   required field, a nested line, an end that does not match its begin and a line that is not
   closed. A typo in a token would show a raw token to every visitor, which is worse than no

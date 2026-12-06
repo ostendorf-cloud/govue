@@ -113,14 +113,94 @@ func TestOperator_Fill_escapes(t *testing.T) {
 	}
 }
 
-func TestOperator_Fill_valueIsNotFilledAgain(t *testing.T) {
+// TestOperator_Fill_valueWithTokenText refuses a value that holds the token
+// prefix, alone and in either order with Inject, because Inject writes the
+// value into the meta tag of the page Fill scans. The error names the
+// variable and quotes no part of the value.
+func TestOperator_Fill_valueWithTokenText(t *testing.T) {
+	t.Parallel()
+
+	both := `<!doctype html><head><meta name="site-operator" content="` + placeholder + `"></head><body>` +
+		`<p>__GOVUE_OPERATOR_NAME__</p>` +
+		`__GOVUE_OPERATOR_BEGIN_PHONE__<p>__GOVUE_OPERATOR_PHONE__</p>__GOVUE_OPERATOR_END_PHONE__</body>`
+
+	withName := func(v string) operator.Operator {
+		o := validOperator()
+		o.Name = v
+		return o
+	}
+	withPhone := func(v string) operator.Operator {
+		o := validOperator()
+		o.Phone = v
+		return o
+	}
+	tests := []struct {
+		name     string
+		operator operator.Operator
+		variable string
+		parts    []string
+	}{
+		{name: "known token", operator: withName("Acme __GOVUE_OPERATOR_EMAIL__ Ltd"), variable: operator.EnvName, parts: []string{"Acme", "EMAIL__", "Ltd"}},
+		{name: "unknown token", operator: withName("Acme __GOVUE_OPERATOR_FAX__ Ltd"), variable: operator.EnvName, parts: []string{"Acme", "FAX", "Ltd"}},
+		{name: "bare prefix", operator: withName("Acme__GOVUE_OPERATOR_"), variable: operator.EnvName, parts: []string{"Acme"}},
+		{name: "optional field", operator: withPhone("555 __GOVUE_OPERATOR_BEGIN_PHONE__"), variable: operator.EnvPhone, parts: []string{"555", "BEGIN_PHONE"}},
+	}
+
+	for _, tt := range tests {
+		o := tt.operator
+		orders := []struct {
+			name string
+			run  func(*testing.T, fs.FS) (fs.FS, error)
+		}{
+			{name: "fill", run: func(_ *testing.T, b fs.FS) (fs.FS, error) { return o.Fill(b) }},
+			{name: "fill then inject", run: func(_ *testing.T, b fs.FS) (fs.FS, error) {
+				b, err := o.Fill(b)
+				if err != nil {
+					return nil, err
+				}
+				return o.Inject(b, placeholder)
+			}},
+			{name: "inject then fill", run: func(t *testing.T, b fs.FS) (fs.FS, error) {
+				b, err := o.Inject(b, placeholder)
+				if err != nil {
+					t.Fatalf("Inject: %v", err)
+				}
+				return o.Fill(b)
+			}},
+		}
+		for _, order := range orders {
+			t.Run(tt.name+"/"+order.name, func(t *testing.T) {
+				t.Parallel()
+
+				got, err := order.run(t, fstest.MapFS{"index.html": {Data: []byte(both)}})
+				if err == nil {
+					t.Fatal("want an error")
+				}
+				if got != nil {
+					t.Errorf("a refused build must not be returned")
+				}
+				if !strings.Contains(err.Error(), tt.variable) {
+					t.Errorf("error does not name %s: %v", tt.variable, err)
+				}
+				for _, part := range tt.parts {
+					if strings.Contains(err.Error(), part) {
+						t.Errorf("error quotes a part of the value: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestOperator_Inject_valueWithTokenText keeps Inject as it is: the rule of
+// Fill does not refuse such a value for the meta tag alone.
+func TestOperator_Inject_valueWithTokenText(t *testing.T) {
 	t.Parallel()
 
 	o := validOperator()
-	o.Name = "__GOVUE_OPERATOR_EMAIL__"
-	got := fillOne(t, o, `<p>__GOVUE_OPERATOR_NAME__</p>`)
-	if got != `<p>__GOVUE_OPERATOR_EMAIL__</p>` {
-		t.Errorf("Fill = %s", got)
+	o.Name = "Acme __GOVUE_OPERATOR_EMAIL__ Ltd"
+	if _, err := o.Inject(fstest.MapFS{"index.html": {Data: []byte(page)}}, placeholder); err != nil {
+		t.Errorf("Inject: %v", err)
 	}
 }
 

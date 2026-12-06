@@ -40,7 +40,8 @@ into the served page. Rules for changing it. "Operator data of the legal pages" 
   with `BEGIN_` and `END_` around an optional line, and the names are the JSON tags in upper
   snake case. A rename of a JSON tag renames its token and breaks every site.
 - `Inject` refuses an invalid operator and a file without the placeholder. `Fill` refuses an
-  invalid operator, a file without a token and every malformed or unknown token or line. Never
+  invalid operator, a file without a token and every malformed or unknown token or line. `Fill`
+  refuses a value holding `__GOVUE_OPERATOR_`, naming the variable and never the value. Never
   make any of these a warning.
 - `Fill` and `Inject` share one overlay through `withFiles`. A new writer joins it the same way.
 - The type stays comparable, so a site's test can compare two operators with `==`.

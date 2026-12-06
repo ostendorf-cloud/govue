@@ -77,7 +77,9 @@ func fieldByKey(key string) (fillField, bool) {
 // the value is empty, and only the two tokens are removed when it is set.
 // Lines do not nest. A line holds any text, other field tokens included.
 //
-// Fill refuses an invalid operator, a file that is missing, a file with no
+// Fill refuses an invalid operator, an operator with a value that holds the
+// text __GOVUE_OPERATOR_, which [Operator.Inject] may already have written
+// into the page, a file that is missing, a file with no
 // token at all, a token for an unknown field, a line for a required field, a
 // nested line and a begin or end token without its partner, because such a
 // build would serve a page with a raw token or with no operator. An error
@@ -90,6 +92,11 @@ func (o Operator) Fill(build fs.FS, files ...string) (fs.FS, error) {
 	}
 	if err := o.Validate(); err != nil {
 		return nil, fmt.Errorf("operator: %w", err)
+	}
+	for _, f := range fillFields {
+		if strings.Contains(f.value(o), tokenPrefix) {
+			return nil, fmt.Errorf("operator: OPERATOR_%s must not contain the token text %s", f.key, tokenPrefix)
+		}
 	}
 	filled := make(map[string][]byte, len(files))
 	for _, name := range files {
@@ -106,8 +113,8 @@ func (o Operator) Fill(build fs.FS, files ...string) (fs.FS, error) {
 	return withFiles(build, filled), nil
 }
 
-// fill replaces every token of page in one pass, so a value that holds a
-// token text is written as it is and never filled a second time. Its errors
+// fill replaces every token of page in one pass, so a value is never filled a
+// second time. Fill refuses a value with token text before this. Its errors
 // name the rule and, for a well formed token, the token, never a value.
 func (o Operator) fill(page string) (string, error) {
 	var (
