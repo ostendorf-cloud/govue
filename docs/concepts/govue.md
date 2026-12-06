@@ -1708,9 +1708,27 @@ The design of the library and the reasoning behind it.
   challenge cookie and start a cookie session. An app that signs in with a device token does not
   use them in this version.
 - Recovery codes follow ADR 0002, and a passkey can be the second step after the password
-  through `SecondFactorBegin` and `SecondFactorFinish`. Both are for the cookie client only. An
-  app that signs in with a device token keeps the one shot issue of `devicehttp` and has no
-  recovery path of its own. A recovery path for a bearer client is a follow up.
+  through `SecondFactorBegin` and `SecondFactorFinish`. The passkey step is for the cookie client
+  only.
+- An app that signs in with a device token uses a recovery code on the one issue route of
+  `devicehttp`. The body carries `recovery_code` in place of `code`, and a body with both is a
+  400. The route stays one route, so the per client rate limit in front of it covers both.
+- `devicehttp` never imports `account`. The site wires `HandlerConfig.VerifyRecovery` to
+  `account.Handlers.VerifyRecoveryLogin`, as the example does. That call runs the password step
+  and the recovery step in one call, and the pending login never leaves the server.
+  `account.Store` gains no method.
+- The bearer path takes the same `SecondFactorKey` budget of the account limiter as the cookie
+  steps: a peek before the code, a token only after a wrong code. A spent budget answers 429 with
+  `Retry-After` through `devicehttp.TooManyAttempts`.
+- A used code ends every session of the account, device sessions included. The time of the
+  check is taken after that end, and the handler refuses a time outside its call. The account is
+  read again after the code: a changed id or password hash refuses the sign in. The code is used
+  up in that case, and on a 409 or a 503 of the issue after it.
+- The answer carries `recovery_codes_left`, with -1 when the count failed. An issue with a TOTP
+  code leaves the field out, so 0 and an absent count stay apart. The web client has
+  `signInWithRecovery`, which reports a missing or malformed count as -1.
+- A wrong, spent or malformed code answers the same 401 as every refused sign in. No code and
+  no token goes into a URL, an error, a cause or a log.
 
 ### Database
 

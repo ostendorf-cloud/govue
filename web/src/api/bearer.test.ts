@@ -310,10 +310,11 @@ describe('cookie mode stays as it was', () => {
     expect(hook).toHaveBeenCalledTimes(2)
   })
 
-  it('has no signIn or signOut', () => {
+  it('has no signIn, signInWithRecovery or signOut', () => {
     const client = createClient({ fetch: vi.fn() as unknown as typeof fetch })
 
     expect('signIn' in client).toBe(false)
+    expect('signInWithRecovery' in client).toBe(false)
     expect('signOut' in client).toBe(false)
   })
 })
@@ -838,6 +839,101 @@ describe('signIn', () => {
 
     expect(calls[1].headers.Authorization).toBe(`Bearer ${SIGNED}`)
     expect(calls[2].headers.Authorization).toBeUndefined()
+  })
+})
+
+describe('signInWithRecovery', () => {
+  const CODE = 'FAKE-RCVR-CODE-ONE1'
+
+  it('posts the recovery code in place of the TOTP code and counts the codes left', async () => {
+    const t = setup({ initial: record(OLD), auth: { deviceName: 'Pixel 9' } })
+    t.server.issue = () => answer(201, { ...issued(SIGNED), recovery_codes_left: 4 })
+
+    const device = await t.client.signInWithRecovery({
+      login: 'ada',
+      password: 'pw',
+      recoveryCode: CODE,
+    })
+
+    const call = t.calls[0]
+    expect(call.method).toBe('POST')
+    expect(call.url).toBe('/api/v1/auth/token')
+    expect(call.body).toStrictEqual({
+      login: 'ada',
+      password: 'pw',
+      recovery_code: CODE,
+      device_name: 'Pixel 9',
+    })
+    expect(call.init.credentials).toBe('omit')
+    expect(call.headers.Authorization).toBeUndefined()
+    expect(storedToken(t.storage.value)).toBe(SIGNED)
+    expect(device).toStrictEqual({
+      deviceId: 'dev-1',
+      expiresAt: '2026-09-01T00:00:00Z',
+      recoveryCodesLeft: 4,
+    })
+    expect(JSON.stringify(device)).not.toContain(SIGNED)
+    expect(JSON.stringify(device)).not.toContain(CODE)
+  })
+
+  it('keeps zero apart from an unknown count', async () => {
+    const t = setup()
+    const cases: [unknown, number][] = [
+      [0, 0],
+      [-1, -1],
+      [undefined, -1],
+      ['3', -1],
+      [1.5, -1],
+      [-7, -1],
+    ]
+
+    for (const [sent, want] of cases) {
+      t.server.issue = () => answer(201, { ...issued(SIGNED), recovery_codes_left: sent })
+      const device = await t.client.signInWithRecovery({
+        login: 'a',
+        password: 'b',
+        recoveryCode: CODE,
+      })
+      expect(device.recoveryCodesLeft, `sent ${String(sent)}`).toBe(want)
+    }
+  })
+
+  it('fails with the server answer and keeps the storage', async () => {
+    const hook = vi.fn()
+    const t = setup({ initial: record(OLD), onUnauthenticated: hook })
+    t.server.issue = () => answer(401, errorBody('invalid_credentials', 'wrong'))
+
+    const error = await t.client
+      .signInWithRecovery({ login: 'a', password: 'b', recoveryCode: CODE })
+      .catch((e: unknown) => e)
+
+    expect((error as { status: number }).status).toBe(401)
+    expect(String(error)).not.toContain(CODE)
+    expect(hook).not.toHaveBeenCalled()
+    expect(storedToken(t.storage.value)).toBe(OLD)
+  })
+
+  it('refuses an empty recovery code before it sends anything', async () => {
+    const t = setup()
+
+    const error = await t.client
+      .signInWithRecovery({ login: 'a', password: 'b', recoveryCode: '' })
+      .catch((e: unknown) => e)
+
+    expect((error as { code: string }).code).toBe(ErrorCode.invalidArgument)
+    expect(t.calls).toHaveLength(0)
+  })
+
+  it('is refused by a context that does not own the sign in', async () => {
+    const t = setup({ initial: record(OLD), auth: { rotation: 'none' } })
+
+    const error = await t.client
+      .signInWithRecovery({ login: 'a', password: 'b', recoveryCode: CODE })
+      .catch((e: unknown) => e)
+
+    expect((error as { code: string }).code).toBe(ErrorCode.invalidArgument)
+    expect(t.calls).toHaveLength(0)
+    expect(storedToken(t.storage.value)).toBe(OLD)
   })
 })
 

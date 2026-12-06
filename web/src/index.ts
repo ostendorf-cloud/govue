@@ -30,6 +30,8 @@ export type {
   CookieAuthOptions,
   DeviceSession,
   HeadResult,
+  RecoverySession,
+  RecoverySignInCredentials,
   RequestOptions,
   SignInCredentials,
   SignInOptions,

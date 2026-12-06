@@ -15,13 +15,25 @@
 // the product decides what a sign in is. The example application wires
 // account.Service.Login into it.
 //
+// # Recovery codes
+//
+// An issue body with recovery_code in place of code signs in with a recovery
+// code. It goes to [HandlerConfig.VerifyRecovery], never to VerifyCredentials,
+// and a body with both is a 400. The example wires
+// account.Handlers.VerifyRecoveryLogin into it. Using a code ends every
+// session of the account, so the callback takes the time of the check after
+// that end and returns it, and the handler refuses a time outside the call.
+// The answer carries recovery_codes_left. The code is used up once the
+// callback accepted it: a 409 or a 503 of the issue after that costs the
+// code, as a failed end of the sessions does in the cookie flow.
+//
 // # Routes
 //
 // The handlers do not register themselves. The application mounts each on the
 // route of its choice, with the method in the pattern. The example uses
 // these, under /api/v1/auth:
 //
-//	POST   /token          Handlers.Issue     credentials in the body, no other credential
+//	POST   /token          Handlers.Issue     credentials or a recovery code in the body, no other credential
 //	POST   /token/rotate   Handlers.Rotate    bearer only, never a cookie
 //	DELETE /token          Handlers.SignOut   bearer only, ends the calling device
 //	GET    /devices        Handlers.List      the caller's devices, cookie or bearer
@@ -79,8 +91,13 @@
 // line. The Authorization header is never logged either. A failure has one
 // body per cause class:
 //
+//   - 400 invalid with the detail recovery_code: a body with both code and
+//     recovery_code, or a recovery code while VerifyRecovery is nil.
 //   - 401 invalid_credentials: the callback refused. One body, whatever the
-//     cause.
+//     cause, a wrong or spent recovery code included.
+//   - 429 too_many_requests: the callback returned [ErrTooManyAttempts], for
+//     example a used up second factor budget, with Retry-After when the
+//     callback named a wait.
 //   - 401 unauthenticated: no valid token or session. A bearer route also
 //     sends WWW-Authenticate: Bearer.
 //   - 404 not_found: no such device. An id of another account answers exactly

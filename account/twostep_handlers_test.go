@@ -4,6 +4,7 @@
 package account_test
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,11 @@ type tsOptions struct {
 	passwordOnly bool
 	plainHTTP    bool
 	noRegister   bool
+
+	// afterEnd runs after the EndSessions callback when set.
+	afterEnd func(id string)
+	// onRecoveryUsed is ServiceConfig.OnRecoveryCodeUsed when set.
+	onRecoveryUsed func(id account.Identity, left int)
 }
 
 // tsFixture is a handler fixture with a pending store and a recovery store the
@@ -67,6 +73,20 @@ func newTSFixture(t *testing.T, o tsOptions) *tsFixture {
 			cfg.Recovery = ts.recovery
 		}
 		cfg.AllowPasswordOnly = o.passwordOnly
+		if o.afterEnd != nil {
+			end := cfg.EndSessions
+			cfg.EndSessions = func(ctx context.Context, id string) error {
+				err := end(ctx, id)
+				o.afterEnd(id)
+
+				return err
+			}
+		}
+		if o.onRecoveryUsed != nil {
+			cfg.OnRecoveryCodeUsed = func(_ context.Context, id account.Identity, left int) {
+				o.onRecoveryUsed(id, left)
+			}
+		}
 	}, func(cfg *account.HandlerConfig) {
 		if ts.limiter != nil {
 			cfg.AccountLimiter = ts.limiter

@@ -5,7 +5,10 @@ package account
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -208,6 +211,141 @@ func (h *Handlers) LoginRecovery() http.Handler {
 	})
 }
 
+// RecoveryLoginStep is the result of [Handlers.VerifyRecoveryLogin].
+type RecoveryLoginStep struct {
+	// Identity is the account the recovery code signed in.
+	Identity Identity
+
+	// CheckedAt is the time of the check, taken after every session of the
+	// account ended. A device token issue passes it on as the time of its
+	// credential check.
+	CheckedAt time.Time
+
+	// RecoveryCodesLeft is how many recovery codes the account holds after
+	// this one, and -1 when counting them failed.
+	RecoveryCodesLeft int
+}
+
+// TooManyAttemptsError is the refusal of [Handlers.VerifyRecoveryLogin] for
+// an account over its budget of [SecondFactorKey]. RetryAfter is the wait
+// until the budget allows the next attempt.
+type TooManyAttemptsError struct {
+	RetryAfter time.Duration
+}
+
+func (e *TooManyAttemptsError) Error() string {
+	return "account: too many second factor attempts"
+}
+
+// VerifyRecoveryLogin signs in with the password and a recovery code in one
+// call, for a client with no cookie, such as the device token issue of a
+// native app. It runs the password step and the recovery step of the two step
+// login, and the pending login between them never leaves the server.
+//
+// The order is: [Service.LoginPassword], a hold of the pending login, a peek
+// of the budget of [SecondFactorKey] in [HandlerConfig.AccountLimiter],
+// [Service.LoginRecovery], a token of that budget only after a refused code,
+// then the time of the check and a second look at the account. The budget is
+// the one [Handlers.LoginTOTP] and [Handlers.LoginRecovery] use, so the cookie
+// and the bearer path share it. [HandlerConfig.Ceiling] does not run, as it
+// does not for a device token issue with a TOTP code. The caller needs a per
+// client rate limit in front of it.
+//
+// Using the code ends every session of the account, device sessions
+// included. CheckedAt is taken after that end, so the device store does not
+// refuse the new device as stale. The account is then read again: an account
+// whose id or password hash is no longer the one the password step checked
+// answers [ErrInvalidCredentials], so a password change before that read
+// refuses the sign in. A change after it ends the sessions again, at or after
+// CheckedAt, and the store refuses the device. The code is used up in both
+// cases. The clock has to be the clock of the session manager, and a clock
+// that does not move between the end of the sessions and CheckedAt makes
+// every issue stale.
+//
+// Every refusal answers [ErrInvalidCredentials], unwrapped: a wrong password,
+// an unknown login, a wrong, spent or malformed code, an account without a
+// second factor, which needs no recovery code, and an account that changed.
+// An account over its budget answers a [*TooManyAttemptsError] before the
+// code is checked. A server without hashing capacity answers
+// [ErrHashingBusy]. Without [ServiceConfig.Recovery] it answers
+// [ErrRecoveryNotConfigured] before any work. Any other error is a failure,
+// wrapped, and when ending the sessions failed the code is used up. The
+// pending login ends with the call, whatever the outcome.
+func (h *Handlers) VerifyRecoveryLogin(ctx context.Context, login, password, code string) (RecoveryLoginStep, error) {
+	if h.service.recovery == nil {
+		return RecoveryLoginStep{}, ErrRecoveryNotConfigured
+	}
+
+	_, pending, err := h.service.firstStep(ctx, login, password)
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrNoSecondFactor):
+		return RecoveryLoginStep{}, ErrInvalidCredentials
+	default:
+		return RecoveryLoginStep{}, err
+	}
+	if pending == "" {
+		// AllowPasswordOnly signed in an account without a second factor.
+		// A recovery code stands in for a second factor, so there is none
+		// to use here.
+		return RecoveryLoginStep{}, ErrInvalidCredentials
+	}
+
+	// The hold tells the account and the binding of the pending login before
+	// an attempt of it is spent.
+	held, err := h.service.holdPending(ctx, pending)
+	if err != nil {
+		return RecoveryLoginStep{}, err
+	}
+
+	budgetKey := SecondFactorKey(held.accountID)
+	if h.limiter != nil {
+		if allowed, wait := h.limiter.Peek(budgetKey); !allowed {
+			h.service.dropPending(ctx, held.token)
+
+			return RecoveryLoginStep{}, &TooManyAttemptsError{RetryAfter: wait}
+		}
+	}
+
+	res, err := h.service.LoginRecovery(ctx, held.token, code)
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrInvalidCredentials):
+		if h.limiter != nil {
+			// As in secondStep: a wrong code or a pending login that ended
+			// in between. Take reports a race lost to a concurrent attempt,
+			// and the refusal stands either way.
+			_, _ = h.limiter.Take(budgetKey)
+		}
+		// A wrong code put the record back, and no client holds its token.
+		h.service.dropPending(ctx, res.Pending)
+
+		return RecoveryLoginStep{}, ErrInvalidCredentials
+	default:
+		return RecoveryLoginStep{}, err
+	}
+
+	checkedAt := h.service.now()
+
+	rec, found, err := h.service.lookup(ctx, held.login)
+	if err != nil {
+		return RecoveryLoginStep{}, fmt.Errorf("account: check the account after a recovery code: %w", err)
+	}
+	sum := passwordHashSum(rec.PasswordHash)
+	if !found || rec.ID != held.accountID || rec.PasswordHash == "" || !hmac.Equal(sum[:], held.hashSum[:]) {
+		h.service.logger.LogAttrs(ctx, slog.LevelWarn, "account: recovery code used, but the account changed before the sign in",
+			slog.String("account_id", held.accountID))
+
+		return RecoveryLoginStep{}, ErrInvalidCredentials
+	}
+
+	return RecoveryLoginStep{
+		Identity:          res.Identity,
+		CheckedAt:         checkedAt,
+		RecoveryCodesLeft: res.RecoveryCodesLeft,
+	}, nil
+}
+
 // ReplaceRecoveryCodes makes a new set of recovery codes for the logged in
 // account over [Service.ReplaceRecoveryCodes], gated on its password, and
 // answers 200 with a [RecoveryCodesResult]. Every code of the earlier set
@@ -392,6 +530,11 @@ type heldPending struct {
 	key       string
 	accountID string
 	expiresAt time.Time
+
+	// login and hashSum are the binding of the record, for a caller that
+	// checks the account again after the second step.
+	login   string
+	hashSum [sha256.Size]byte
 }
 
 // holdPending takes the pending login behind token, checks it as a second
@@ -424,5 +567,20 @@ func (s *Service) holdPending(ctx context.Context, token string) (heldPending, e
 		return heldPending{}, ErrInvalidCredentials
 	}
 
-	return heldPending{token: fresh, key: key, accountID: p.AccountID, expiresAt: p.ExpiresAt}, nil
+	return heldPending{
+		token: fresh, key: key, accountID: p.AccountID, expiresAt: p.ExpiresAt,
+		login: p.Login, hashSum: p.PasswordHashSum,
+	}, nil
+}
+
+// dropPending ends the pending login behind token, for a caller that has no
+// cookie to hand the token on. An empty or malformed token does nothing.
+func (s *Service) dropPending(ctx context.Context, token string) {
+	key, ok := pendingKey(token)
+	if !ok {
+		return
+	}
+	// A record the take misses, or one a failing store keeps, ends at its
+	// expiry, and nobody holds its token.
+	_, _ = s.pending.Take(ctx, key)
 }
