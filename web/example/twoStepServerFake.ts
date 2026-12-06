@@ -172,8 +172,13 @@ export class FakeTwoStepServer {
       return failure(403, 'invalid_credentials')
     }
     this.generation++
-    this.recoveryCodes = Array.from({ length: 10 }, (_, i) =>
-      `NEWSET${this.generation}${String(i).padStart(2, '0')}ABCDEFGH`.slice(0, 16),
+    // Only base32 characters, A-Z and 2-7, as a real code holds. The set and
+    // the index are written as one letter each, so every code is unique.
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+    const set = alphabet[this.generation % alphabet.length]
+    this.recoveryCodes = Array.from(
+      { length: 10 },
+      (_, i) => `NEWSET${set}${alphabet[i]}ABCDEFGH`,
     )
     // The real shape of account/recovery.go: four groups of four joined by '-'.
     // The store holds the plain form, which a login normalises to.
