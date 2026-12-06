@@ -40,6 +40,10 @@ type RecoveryHarness struct {
 // bypass the second factor more than once.
 //
 // The concurrency check has the limits the package doc describes for [Run].
+// No check proves that ReplaceRecoveryCodes is one step: a DELETE and an
+// INSERT outside one transaction pass every check here, and only a failure
+// or a reader between the two would show it, which a suite cannot place on
+// purpose. The adapter runs both in one transaction, as the interface says.
 func RunRecovery(t *testing.T, h RecoveryHarness) {
 	t.Helper()
 
