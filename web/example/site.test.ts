@@ -2,15 +2,15 @@
 // Copyright 2026 Simon Ostendorf
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { checkLegal } from '../scripts/check-legal.mjs'
 import type { PrerenderFile } from '../src/localizedFiles'
-import { files } from './site'
+import { files, isOperatorPage, OPERATOR_PLACEHOLDER } from './site'
 
 const TEMPLATE = `<!doctype html>
 <html lang="xx">
@@ -23,7 +23,7 @@ let built: PrerenderFile[]
 let dir: string
 
 beforeAll(async () => {
-  built = await files(TEMPLATE)
+  built = await files(TEMPLATE, { operatorTokens: false })
   dir = mkdtempSync(join(tmpdir(), 'govue-example-site-'))
   for (const file of built) {
     const full = join(dir, file.path)
@@ -213,5 +213,48 @@ describe('example site', () => {
     }
     expect(page('de/index.html')).toContain('>Impressum</a>')
     expect(page('en/index.html')).toContain('>Imprint</a>')
+  })
+
+  it('writes no operator token and no operator tag without the switch', () => {
+    for (const file of built) {
+      expect(file.content, file.path).not.toContain('__GOVUE_')
+      expect(file.content, file.path).not.toContain('data-operator')
+    }
+  })
+})
+
+describe('example site with the operator tokens', () => {
+  let withTokens: PrerenderFile[]
+
+  beforeAll(async () => {
+    withTokens = await files(TEMPLATE, { operatorTokens: true })
+  })
+
+  function tokenPage(path: string): string {
+    const file = withTokens.find((f) => f.path === path)
+    if (!file) throw new Error(`no file ${path}`)
+    return file.content
+  }
+
+  it('writes the tag of operator.Inject and the block of operator.Fill into the imprint and the privacy page', () => {
+    for (const lang of ['de', 'en']) {
+      const block = readFileSync(
+        resolve(import.meta.dirname, 'testdata', `operator-block.${lang}.tokens.golden`),
+        'utf8',
+      ).trim()
+      for (const legal of ['imprint', 'privacy']) {
+        const html = tokenPage(`${lang}/${legal}/index.html`)
+        expect(html).toContain(`<meta name="operator" content="${OPERATOR_PLACEHOLDER}"></head>`)
+        expect(html).toContain(block)
+      }
+    }
+  })
+
+  it('leaves every other page without a token', () => {
+    for (const file of withTokens) {
+      if (isOperatorPage(file.path)) continue
+      expect(file.content, file.path).not.toContain('__GOVUE_')
+    }
+    expect(withTokens.filter((f) => isOperatorPage(f.path))).toHaveLength(4)
   })
 })

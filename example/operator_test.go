@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"html"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -19,20 +21,149 @@ import (
 	"github.com/ostendorf-cloud/govue/operator"
 )
 
+// updateGolden rewrites the filled operator blocks in web/example/testdata.
+var updateGolden = flag.Bool("update", false, "rewrite the golden files of the operator block")
+
+// webTestdata is the testdata directory of web/example, shared with Vitest.
+const webTestdata = "../web/example/testdata"
+
 // operatorBuild is a frontend build whose imprint and privacy pages carry the
-// placeholder of the operator.
+// placeholder of the operator and the block with the tokens of operator.Fill.
 func operatorBuild(t *testing.T) string {
+	t.Helper()
+	return operatorBuildWith(t, func(string) string { return `<p>__GOVUE_OPERATOR_NAME__</p>` })
+}
+
+// operatorBuildWith writes the pages with block(lang) as the operator block.
+func operatorBuildWith(t *testing.T, block func(lang string) string) string {
 	t.Helper()
 	dir := writeFrontendBuild(t)
 	for _, file := range operatorFiles() {
-		page := `<!doctype html><html lang="` + strings.SplitN(file, "/", 2)[0] +
+		lang := strings.SplitN(file, "/", 2)[0]
+		page := `<!doctype html><html lang="` + lang +
 			`"><head><title>t</title><meta name="operator" content="` + operatorPlaceholder +
-			`"></head><body>page:` + file + `</body></html>`
+			`"></head><body><main>` + block(lang) + `</main><p>page:` + file +
+			`</p><script type="module" src="/assets/index-BXa3k2_9.js"></script></body></html>`
 		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(file)), []byte(page), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return dir
+}
+
+// fixtureOperator is web/example/testdata/operator.json, the operator the
+// Vitest test renders in the browser.
+func fixtureOperator(t *testing.T) operator.Operator {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(webTestdata, "operator.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o operator.Operator
+	if err := json.Unmarshal(raw, &o); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Validate(); err != nil {
+		t.Fatalf("the fixture operator is invalid: %v", err)
+	}
+	return o
+}
+
+// blockTag cuts the operator block out of a served page.
+var blockTag = regexp.MustCompile(`(?s)<address data-operator[^>]*>.*?</address>`)
+
+// tagText is the text of markup as a visitor without JavaScript reads it.
+var tagText = regexp.MustCompile(`<[^>]*>`)
+
+// TestFrontendFillsTheOperator serves the operator block the prerender of
+// web/example writes, with the tokens of operator.Fill, and reads it back
+// without running a script. operatorBlock.test.ts in web/example renders the
+// same block in the browser and compares it with the golden file written here.
+func TestFrontendFillsTheOperator(t *testing.T) {
+	op := fixtureOperator(t)
+	tokens := map[string]string{}
+	for _, lang := range siteLanguages {
+		raw, err := os.ReadFile(filepath.Join(webTestdata, "operator-block."+lang+".tokens.golden"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens[lang] = strings.TrimSpace(string(raw))
+	}
+	cfg, err := loadFrontendConfig(operatorEnv(operatorBuildWith(t, func(lang string) string { return tokens[lang] }), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.operator = &op
+	var logs bytes.Buffer
+	s, err := newFrontend(cfg, logging.New(&logs, slog.LevelDebug))
+	if err != nil {
+		t.Fatalf("newFrontend: %v", err)
+	}
+	h := s.Handler()
+
+	for _, lang := range siteLanguages {
+		for _, page := range []string{"imprint", "privacy"} {
+			target := "/" + lang + "/" + page
+			res := do(t, h, http.MethodGet, target, nil)
+			got := bodyOf(t, res)
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("%s: status %d", target, res.StatusCode)
+			}
+			if strings.Contains(got, operatorTokenPrefix) || strings.Contains(got, operatorPlaceholder) {
+				t.Errorf("%s: a token is left: %s", target, got)
+			}
+			block := blockTag.FindString(got)
+			if block == "" {
+				t.Fatalf("%s: no operator block: %s", target, got)
+			}
+			text := html.UnescapeString(tagText.ReplaceAllString(block, "\n"))
+			for _, want := range []string{op.Name, op.Street, op.PostalCode + " " + op.City, op.Email, op.Phone} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s: the block does not read %q:\n%s", target, want, text)
+				}
+			}
+			if strings.Contains(block, "<b>") {
+				t.Errorf("%s: a value reached the markup: %s", target, block)
+			}
+			// The meta path still carries the same operator.
+			_, rest, _ := strings.Cut(got, `<meta name="operator" content="`)
+			attr, _, _ := strings.Cut(rest, `">`)
+			var back operator.Operator
+			if err := json.Unmarshal([]byte(html.UnescapeString(attr)), &back); err != nil || back != op {
+				t.Errorf("%s: the meta tag no longer carries the operator: %v", target, err)
+			}
+
+			// Both pages carry the same block, so one golden file per
+			// language covers both.
+			golden := filepath.Join(webTestdata, "operator-block."+lang+".filled.golden")
+			if *updateGolden && page == "imprint" {
+				if err := os.WriteFile(golden, []byte(block+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			want, err := os.ReadFile(golden)
+			if err != nil {
+				t.Fatalf("%v (run go test ./example -run TestFrontendFillsTheOperator -update)", err)
+			}
+			if block != strings.TrimSpace(string(want)) {
+				t.Errorf("%s: the filled block differs from %s:\n%s", target, golden, block)
+			}
+		}
+	}
+	if strings.Contains(logs.String(), "Example") || strings.Contains(logs.String(), "operator@") {
+		t.Errorf("a log line holds an operator value: %s", logs.String())
+	}
+}
+
+func TestFrontendRefusesTokensWithoutOperatorPages(t *testing.T) {
+	cfg, err := loadFrontendConfig(frontendEnv(operatorBuild(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newFrontend(cfg, testLogger()); err == nil {
+		t.Fatal("a build with raw operator tokens is served")
+	}
 }
 
 func operatorEnv(siteDir string, extra map[string]string) func(string) string {

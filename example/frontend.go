@@ -4,9 +4,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -55,7 +57,8 @@ type frontendConfig struct {
 	devAPITransport http.RoundTripper
 	// operator is the operator of the imprint and the privacy page, nil
 	// unless OPERATOR_PAGES=true. The placeholder pages of web/example carry
-	// no operator, so the example leaves it off by default.
+	// the operator tokens only when they were prerendered with the same
+	// switch, so the example leaves it off by default.
 	operator *operator.Operator
 }
 
@@ -64,6 +67,27 @@ type frontendConfig struct {
 // newFrontend replaces it in the imprint and the privacy page of every
 // language with the operator as escaped JSON.
 const operatorPlaceholder = "__GOVUE_EXAMPLE_OPERATOR__"
+
+// operatorTokenPrefix starts every token operator.Fill replaces in the text
+// of a page, such as __GOVUE_OPERATOR_NAME__.
+const operatorTokenPrefix = "__GOVUE_OPERATOR_"
+
+// refuseUnfilledOperator refuses a build whose imprint or privacy page
+// carries an operator token or the placeholder while OPERATOR_PAGES is off: a
+// visitor would read the raw token. A missing file is left to frontend.New,
+// which names it.
+func refuseUnfilledOperator(build fs.FS) error {
+	for _, name := range operatorFiles() {
+		raw, err := fs.ReadFile(build, name)
+		if err != nil {
+			continue
+		}
+		if bytes.Contains(raw, []byte(operatorTokenPrefix)) || bytes.Contains(raw, []byte(operatorPlaceholder)) {
+			return fmt.Errorf("example: frontend: %s carries the operator tokens, set OPERATOR_PAGES=true or prerender without it", name)
+		}
+	}
+	return nil
+}
 
 // operatorFiles are the prerendered files that carry operatorPlaceholder.
 func operatorFiles() []string {
@@ -140,11 +164,19 @@ func newFrontend(cfg frontendConfig, logger *slog.Logger) (*frontend.Server, err
 
 	build := root.FS()
 	if cfg.operator != nil {
-		// Reads the named files now, so the root may close after New.
+		// Both read the named files now, so the root may close after New.
+		// Inject fills the meta tag the page script reads, Fill the text a
+		// visitor without JavaScript reads.
 		build, err = cfg.operator.Inject(build, operatorPlaceholder, operatorFiles()...)
 		if err != nil {
 			return nil, fmt.Errorf("example: frontend: %w", err)
 		}
+		build, err = cfg.operator.Fill(build, operatorFiles()...)
+		if err != nil {
+			return nil, fmt.Errorf("example: frontend: %w", err)
+		}
+	} else if err := refuseUnfilledOperator(build); err != nil {
+		return nil, err
 	}
 
 	security := middleware.DefaultSecurity()
