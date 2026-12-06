@@ -74,6 +74,18 @@ export interface SignInCredentials {
   code?: string
 }
 
+/**
+ * What signInWithRecovery needs: the password and a recovery code in place of
+ * the TOTP code. Using the code ends every other session of the account, the
+ * devices included.
+ */
+export interface RecoverySignInCredentials {
+  login: string
+  password: string
+  /** One code of the account's set, in the form it was shown. Used up by the sign in. */
+  recoveryCode: string
+}
+
 export interface SignInOptions {
   /** Overrides the client's device name for this sign in. */
   deviceName?: string
@@ -86,6 +98,12 @@ export interface DeviceSession {
   deviceId: string
   /** The end of the device session, as the server wrote it. A rotation never moves it. */
   expiresAt: string
+}
+
+/** The device a recovery code sign in created, with the codes the account has left. */
+export interface RecoverySession extends DeviceSession {
+  /** How many recovery codes are left after this one, and -1 when the server could not count them. */
+  recoveryCodesLeft: number
 }
 
 /** What the bearer controller needs from the client's one fetch path. */
@@ -109,6 +127,10 @@ export type Perform = <T>(
 export interface BearerController {
   request: <T>(method: string, path: string, body: unknown, options?: RequestOptions) => Promise<T>
   signIn: (credentials: SignInCredentials, options?: SignInOptions) => Promise<DeviceSession>
+  signInWithRecovery: (
+    credentials: RecoverySignInCredentials,
+    options?: SignInOptions,
+  ) => Promise<RecoverySession>
   signOut: () => Promise<void>
 }
 
@@ -487,6 +509,52 @@ export function createBearer(config: BearerConfig): BearerController {
     credentials: SignInCredentials,
     options: SignInOptions = {},
   ): Promise<DeviceSession> {
+    const { session } = await issue(
+      { login: credentials.login, password: credentials.password, code: credentials.code },
+      options,
+    )
+    return session
+  }
+
+  async function signInWithRecovery(
+    credentials: RecoverySignInCredentials,
+    options: SignInOptions = {},
+  ): Promise<RecoverySession> {
+    if (!owner) {
+      throw notOwner()
+    }
+    if (credentials.recoveryCode === '') {
+      // An empty code would make the body a sign in without a second factor.
+      throw new ApiError({
+        code: ErrorCode.invalidArgument,
+        message: 'The recovery code is missing.',
+        details: { recovery_code: 'required' },
+      })
+    }
+    const { session, answer } = await issue(
+      {
+        login: credentials.login,
+        password: credentials.password,
+        recovery_code: credentials.recoveryCode,
+      },
+      options,
+    )
+    const left = (answer as { recovery_codes_left?: unknown }).recovery_codes_left
+    return {
+      ...session,
+      recoveryCodesLeft:
+        typeof left === 'number' && Number.isInteger(left) && left >= 0 ? left : -1,
+    }
+  }
+
+  /**
+   * The one issue path of signIn and signInWithRecovery: post the factors,
+   * store the token, and return the device with the raw answer.
+   */
+  async function issue(
+    factors: Record<string, string | undefined>,
+    options: SignInOptions,
+  ): Promise<{ session: DeviceSession; answer: unknown }> {
     if (!owner) {
       throw notOwner()
     }
@@ -497,12 +565,7 @@ export function createBearer(config: BearerConfig): BearerController {
     const answer = await perform<unknown>(
       'POST',
       '/auth/token',
-      {
-        login: credentials.login,
-        password: credentials.password,
-        code: credentials.code,
-        device_name: deviceName,
-      },
+      { ...factors, device_name: deviceName },
       { signal: options.signal, skipUnauthenticatedHook: true },
       { bearer: true, onUnauthorized: () => undefined },
     )
@@ -529,8 +592,11 @@ export function createBearer(config: BearerConfig): BearerController {
     })
     const info = answer as { token_id?: unknown; expires_at?: unknown }
     return {
-      deviceId: typeof info.token_id === 'string' ? info.token_id : '',
-      expiresAt: typeof info.expires_at === 'string' ? info.expires_at : '',
+      session: {
+        deviceId: typeof info.token_id === 'string' ? info.token_id : '',
+        expiresAt: typeof info.expires_at === 'string' ? info.expires_at : '',
+      },
+      answer,
     }
   }
 
@@ -591,5 +657,5 @@ export function createBearer(config: BearerConfig): BearerController {
     }
   }
 
-  return { request, signIn, signOut }
+  return { request, signIn, signInWithRecovery, signOut }
 }

@@ -11,6 +11,8 @@ import {
   type CookieAuthOptions,
   type DeviceSession,
   type Exchange,
+  type RecoverySession,
+  type RecoverySignInCredentials,
   type SignInCredentials,
   type SignInOptions,
 } from './bearer'
@@ -23,6 +25,8 @@ export type {
   BearerStorageAuthOptions,
   CookieAuthOptions,
   DeviceSession,
+  RecoverySession,
+  RecoverySignInCredentials,
   SignInCredentials,
   SignInOptions,
 } from './bearer'
@@ -148,6 +152,16 @@ export interface BearerClient extends ApiClient {
    * device, never with the token. A stored token is replaced.
    */
   signIn(credentials: SignInCredentials, options?: SignInOptions): Promise<DeviceSession>
+  /**
+   * Signs in with the password and a recovery code in place of the TOTP code,
+   * like signIn otherwise. The code is used up and every other session of the
+   * account ends, the devices included. The answer counts the codes left, -1
+   * when the server could not count them.
+   */
+  signInWithRecovery(
+    credentials: RecoverySignInCredentials,
+    options?: SignInOptions,
+  ): Promise<RecoverySession>
   /**
    * Ends the device on the server, then clears the storage whatever that call
    * answered. A failed call is thrown after the clear.
@@ -369,7 +383,12 @@ export function createClient(options: ClientOptions = {}): ApiClient | BearerCli
   if (!bearer) {
     return client
   }
-  return { ...client, signIn: bearer.signIn, signOut: bearer.signOut }
+  return {
+    ...client,
+    signIn: bearer.signIn,
+    signInWithRecovery: bearer.signInWithRecovery,
+    signOut: bearer.signOut,
+  }
 }
 
 /** url joins the base and the path and appends the query. */
