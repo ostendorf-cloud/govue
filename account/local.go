@@ -84,8 +84,29 @@ type ServiceConfig struct {
 	// secret or a code. Required.
 	Logger *slog.Logger
 
-	// Now is the clock TOTP codes are checked against. Nil is time.Now.
+	// Now is the clock TOTP codes and pending logins are checked against.
+	// Nil is time.Now.
 	Now func() time.Time
+
+	// Pending holds the pending logins of the two step login, between
+	// [Service.LoginPassword] and a second step. Nil is a
+	// [MemoryPendingStore] with its defaults and Now as its clock, which
+	// holds a record on one replica only. A product with several replicas
+	// sets a shared store.
+	Pending PendingStore
+
+	// HasPasskey reports whether the account with this id holds a passkey,
+	// which [Service.LoginPassword] offers as a second step. Nil means no
+	// account holds one. An error fails the password step and is never read
+	// as no passkey.
+	HasPasskey func(ctx context.Context, accountID string) (bool, error)
+
+	// AllowPasswordOnly lets [Service.LoginPassword] sign in an account with
+	// no usable second factor on its password alone. Off by default: such an
+	// account then gets [ErrNoSecondFactor] and no session. An account with
+	// an unconfirmed TOTP secret counts as one without a second factor. The
+	// one shot [Service.Login] ignores it.
+	AllowPasswordOnly bool
 }
 
 // Enrolment is what [Service.SignUp] hands back for the person to put into an
@@ -138,6 +159,10 @@ type Service struct {
 	logger      *slog.Logger
 	now         func() time.Time
 
+	pending           PendingStore
+	hasPasskey        func(ctx context.Context, accountID string) (bool, error)
+	allowPasswordOnly bool
+
 	// mac is hmacSHA1. Tests replace it to count the TOTP work.
 	mac macFunc
 }
@@ -169,15 +194,27 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		endTimeout = DefaultEndSessionsTimeout
 	}
 
+	pending := cfg.Pending
+	if pending == nil {
+		memory, err := NewMemoryPendingStore(MemoryPendingConfig{Now: now})
+		if err != nil {
+			return nil, err
+		}
+		pending = memory
+	}
+
 	return &Service{
-		store:       cfg.Store,
-		hasher:      cfg.Hasher,
-		issuer:      cfg.Issuer,
-		endSessions: cfg.EndSessions,
-		endTimeout:  endTimeout,
-		logger:      cfg.Logger,
-		now:         now,
-		mac:         hmacSHA1,
+		store:             cfg.Store,
+		hasher:            cfg.Hasher,
+		issuer:            cfg.Issuer,
+		endSessions:       cfg.EndSessions,
+		endTimeout:        endTimeout,
+		logger:            cfg.Logger,
+		now:               now,
+		pending:           pending,
+		hasPasskey:        cfg.HasPasskey,
+		allowPasswordOnly: cfg.AllowPasswordOnly,
+		mac:               hmacSHA1,
 	}, nil
 }
 
@@ -340,7 +377,8 @@ func (s *Service) Login(ctx context.Context, login, password, code string) (Iden
 	}
 
 	if a.needsRehash {
-		s.rehash(ctx, a.rec, password)
+		// The one shot login binds nothing to the hash it leaves behind.
+		_ = s.rehash(ctx, a.rec, password)
 	}
 
 	return Identity{ID: a.rec.ID, Login: a.rec.Login}, nil
@@ -530,24 +568,13 @@ type attempt struct {
 // factors matched. It says nothing about the account's TOTP state, which the
 // caller checks. An error means nothing was decided.
 func (s *Service) authenticate(ctx context.Context, login, password, code string) (attempt, error) {
-	rec, found, err := s.lookup(ctx, login)
+	rec, found, check, err := s.checkPassword(ctx, login, password)
 	if err != nil {
 		return attempt{}, err
 	}
 
-	// rec is the zero Record when nothing was found, so both checks run
-	// against empty values and cost what a real check costs.
-	check, err := s.hasher.VerifyPassword(ctx, rec.PasswordHash, password)
-	switch {
-	case errors.Is(err, ErrHashingBusy):
-		return attempt{}, err
-	case errors.Is(err, ErrPasswordHashInvalid):
-		// Debug, not a warning: anyone can reach this path without
-		// credentials, once per request, and must not flood the log.
-		s.logger.LogAttrs(ctx, slog.LevelDebug, "account: stored password hash is not a valid argon2id hash",
-			slog.String("account_id", rec.ID))
-	}
-
+	// rec is the zero Record when nothing was found, so the code check runs
+	// against an empty secret and costs what a real check costs.
 	counter, codeOK := verifyTOTPCode(s.mac, rec.TOTPSecret, code, s.now())
 
 	return attempt{
@@ -556,6 +583,32 @@ func (s *Service) authenticate(ctx context.Context, login, password, code string
 		ok:          found && check.Match && codeOK,
 		needsRehash: check.NeedsRehash,
 	}, nil
+}
+
+// checkPassword looks login up and checks password against it, with one
+// derivation whatever it finds: against an empty hash for no account. found
+// reports that an account was found, and check.Match only matters with it.
+// An error means nothing was decided.
+func (s *Service) checkPassword(ctx context.Context, login, password string) (Record, bool, PasswordCheck, error) {
+	rec, found, err := s.lookup(ctx, login)
+	if err != nil {
+		return Record{}, false, PasswordCheck{}, err
+	}
+
+	// rec is the zero Record when nothing was found, so the check runs
+	// against an empty hash and costs what a real check costs.
+	check, err := s.hasher.VerifyPassword(ctx, rec.PasswordHash, password)
+	switch {
+	case errors.Is(err, ErrHashingBusy):
+		return Record{}, false, PasswordCheck{}, err
+	case errors.Is(err, ErrPasswordHashInvalid):
+		// Debug, not a warning: anyone can reach this path without
+		// credentials, once per request, and must not flood the log.
+		s.logger.LogAttrs(ctx, slog.LevelDebug, "account: stored password hash is not a valid argon2id hash",
+			slog.String("account_id", rec.ID))
+	}
+
+	return rec, found, check, nil
 }
 
 // lookup finds the account behind login. No account is not an error. A login
@@ -587,7 +640,10 @@ func (s *Service) lookup(ctx context.Context, login string) (Record, bool, error
 // password change landing between the login's lookup and this write moves
 // the hash, the write is refused, and the change stands. The rehash is then
 // dropped, logged at debug level only, since nothing went wrong.
-func (s *Service) rehash(ctx context.Context, rec Record, password string) {
+//
+// It returns the hash the store holds afterwards as far as the call knows: the
+// new one after a successful write, the old one otherwise.
+func (s *Service) rehash(ctx context.Context, rec Record, password string) string {
 	hash, err := s.hasher.HashPassword(ctx, password)
 	if err != nil {
 		// A password below today's policy, kept by an adopted account,
@@ -595,12 +651,13 @@ func (s *Service) rehash(ctx context.Context, rec Record, password string) {
 		s.logger.LogAttrs(ctx, slog.LevelWarn, "account: rehash password: hashing failed, kept the old hash",
 			slog.String("account_id", rec.ID), slog.Any("error", err))
 
-		return
+		return rec.PasswordHash
 	}
 
 	err = s.store.SetPasswordHash(ctx, rec.ID, rec.PasswordHash, hash)
 	switch {
 	case err == nil:
+		return hash
 	case errors.Is(err, ErrNotFound):
 		s.logger.LogAttrs(ctx, slog.LevelDebug, "account: rehash password: the hash changed meanwhile, dropped",
 			slog.String("account_id", rec.ID))
@@ -608,4 +665,6 @@ func (s *Service) rehash(ctx context.Context, rec Record, password string) {
 		s.logger.LogAttrs(ctx, slog.LevelWarn, "account: rehash password: store write failed, kept the old hash",
 			slog.String("account_id", rec.ID), slog.Any("error", err))
 	}
+
+	return rec.PasswordHash
 }

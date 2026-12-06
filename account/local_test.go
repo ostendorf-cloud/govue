@@ -140,6 +140,7 @@ type recordingStore struct {
 	findErr     error
 	findHook    atomic.Pointer[func(call int)]
 	findBarrier atomic.Pointer[barrier]
+	findID      atomic.Pointer[string] // answer FindByLogin with this id: another account under the login
 	finds       atomic.Int64
 	advanceErr  error
 	advanceOK   bool // answer AdvanceTOTPCounter with nil without asking the store
@@ -159,6 +160,9 @@ func (s *recordingStore) FindByLogin(ctx context.Context, login string) (account
 	}
 
 	rec, err := s.Store.FindByLogin(ctx, login)
+	if id := s.findID.Load(); id != nil && err == nil {
+		rec.ID = *id
+	}
 	if hook := s.findHook.Load(); hook != nil {
 		(*hook)(call)
 	}
@@ -250,6 +254,11 @@ type fixture struct {
 	endCtxErrs chan error    // ctx.Err() as EndSessions saw it when called
 	endBlocks  bool          // EndSessions waits until its context ends
 	endTimeout time.Duration // ServiceConfig.EndSessionsTimeout
+
+	// The fields of the two step login, passed to the ServiceConfig as set.
+	pending           account.PendingStore
+	hasPasskey        func(ctx context.Context, accountID string) (bool, error)
+	allowPasswordOnly bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -304,6 +313,9 @@ func newFixtureWith(t *testing.T, configure func(*fixture)) *fixture {
 		EndSessionsTimeout: f.endTimeout,
 		Logger:             slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Now:                f.now,
+		Pending:            f.pending,
+		HasPasskey:         f.hasPasskey,
+		AllowPasswordOnly:  f.allowPasswordOnly,
 	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)

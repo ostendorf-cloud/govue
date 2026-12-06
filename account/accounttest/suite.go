@@ -3,7 +3,8 @@
 
 // Package accounttest proves that an [account.Store] keeps the contract the
 // account package relies on, and holds [MemoryStore], an in memory store for
-// tests.
+// tests. [RunPending] does the same for an [account.PendingStore], the store
+// of the two step login.
 //
 // The contract is public. Every product's adapter runs [Run] against its own
 // storage, for example a test database, in its own test suite:
