@@ -271,6 +271,21 @@ func pendingKey(token string) (string, bool) {
 	return pendingKeyOf(raw), true
 }
 
+// validPendingKey reports whether key has the form of a store key: 64 lower
+// case hex digits.
+func validPendingKey(key string) bool {
+	if len(key) != 2*sha256.Size {
+		return false
+	}
+	for _, c := range []byte(key) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+
+	return true
+}
+
 // pendingKeyOf is the hex SHA-256 of the raw token bytes.
 func pendingKeyOf(raw []byte) string {
 	sum := sha256.Sum256(raw)

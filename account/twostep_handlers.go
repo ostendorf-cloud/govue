@@ -387,6 +387,7 @@ func invalidCredentials() error {
 // holdPending.
 type heldPending struct {
 	token     string
+	key       string
 	accountID string
 	expiresAt time.Time
 }
@@ -421,5 +422,5 @@ func (s *Service) holdPending(ctx context.Context, token string) (heldPending, e
 		return heldPending{}, ErrInvalidCredentials
 	}
 
-	return heldPending{token: fresh, accountID: p.AccountID, expiresAt: p.ExpiresAt}, nil
+	return heldPending{token: fresh, key: key, accountID: p.AccountID, expiresAt: p.ExpiresAt}, nil
 }
