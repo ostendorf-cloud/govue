@@ -176,10 +176,7 @@ export class FakeTwoStepServer {
     // the index are written as one letter each, so every code is unique.
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
     const set = alphabet[this.generation % alphabet.length]
-    this.recoveryCodes = Array.from(
-      { length: 10 },
-      (_, i) => `NEWSET${set}${alphabet[i]}ABCDEFGH`,
-    )
+    this.recoveryCodes = Array.from({ length: 10 }, (_, i) => `NEWSET${set}${alphabet[i]}ABCDEFGH`)
     // The real shape of account/recovery.go: four groups of four joined by '-'.
     // The store holds the plain form, which a login normalises to.
     return ok({ codes: this.recoveryCodes.map((code) => (code.match(/.{4}/g) ?? []).join('-')) })
