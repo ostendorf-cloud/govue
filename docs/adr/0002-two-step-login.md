@@ -77,8 +77,9 @@ carry enough entropy for a fast hash. The optional interface keeps every existin
 - Neither runs an Argon2id derivation, so neither waits for the hasher slot.
 - Passkey: `passkey.Handlers.SecondFactorBegin` and `SecondFactorFinish` run a ceremony for the
   account of the pending record.
-- Begin does not consume the pending record. It stores a reference to it in the passkey
-  challenge, under the existing cookie `__Host-govue-passkey`.
+- Begin takes the pending record and puts it back under a fresh id with the same attempts and
+  the same expiry. It stores that id in the passkey challenge, under the existing cookie
+  `__Host-govue-passkey`.
 - Finish takes the challenge and then the pending record. It checks the hash binding, the
   attempts and the expiry again.
 - Finish refuses a credential that does not belong to the pending account, as `LoginFinish`
