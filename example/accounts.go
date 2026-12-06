@@ -73,7 +73,7 @@ func (a *app) buildAccounts() error {
 		OnRecoveryCodeUsed: func(ctx context.Context, _ account.Identity, left int) {
 			// The owner hears about it through a channel of the product. The
 			// line holds the count and no code and no login.
-			a.logger.InfoContext(ctx, "recovery code used", "codes_left", left)
+			a.logger.InfoContext(ctx, "example: owner notice for a used recovery code", "codes_left", left)
 		},
 	})
 	if err != nil {
@@ -233,7 +233,8 @@ func (a *app) hasPasskey(ctx context.Context, accountID string) (bool, error) {
 // The two step login sits next to the one shot login, which stays as it is:
 // login/password, login/totp, login/recovery and recovery-codes under the
 // account prefix. Each checks a password or a code, so each runs in checked.
-// The recovery routes are mounted only when a recovery store is configured.
+// The example always configures a recovery store, so it always mounts the
+// recovery routes. Without one the handlers answer 404 on their own.
 // The passkey second step is mounted with the passkey routes.
 //
 // Signup is mounted only when the application opens registration, which is
@@ -242,10 +243,8 @@ func (a *app) mountAccounts(mux *http.ServeMux, route, checked func(http.Handler
 	mux.Handle("POST "+accountPrefix+"/login", checked(a.accounts.Login()))
 	mux.Handle("POST "+accountPrefix+"/login/password", checked(a.accounts.LoginPassword()))
 	mux.Handle("POST "+accountPrefix+"/login/totp", checked(a.accounts.LoginTOTP()))
-	if a.recovery != nil {
-		mux.Handle("POST "+accountPrefix+"/login/recovery", checked(a.accounts.LoginRecovery()))
-		mux.Handle("POST "+accountPrefix+"/recovery-codes", checked(a.accounts.ReplaceRecoveryCodes()))
-	}
+	mux.Handle("POST "+accountPrefix+"/login/recovery", checked(a.accounts.LoginRecovery()))
+	mux.Handle("POST "+accountPrefix+"/recovery-codes", checked(a.accounts.ReplaceRecoveryCodes()))
 	mux.Handle("POST "+accountPrefix+"/confirm", checked(a.accounts.ConfirmTOTP()))
 	mux.Handle("POST "+accountPrefix+"/password", checked(a.accounts.ChangePassword()))
 	mux.Handle("POST "+accountPrefix+"/logout", route(a.accounts.Logout()))
