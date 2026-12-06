@@ -65,8 +65,11 @@ type app struct {
 
 	// accounts are the local account handlers, with their own stricter rate
 	// limit. See buildAccounts.
-	accounts      *account.Handlers
-	accountStore  *renamedLogins
+	accounts     *account.Handlers
+	accountStore *renamedLogins
+	// recovery holds the recovery codes of the two step login, in memory. Nil
+	// mounts no recovery route. See buildAccounts.
+	recovery      account.RecoveryStore
 	authLimiter   *ratelimit.Limiter
 	authRateLimit *middleware.RateLimit
 
