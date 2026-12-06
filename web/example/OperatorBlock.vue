@@ -23,7 +23,13 @@ const lines = computed(() => operatorLines(props.source, locale.value))
 // formatter would put whitespace between them in a template.
 function Lines() {
   return lines.value.map((line) =>
-    h(Fragment, { key: line.key }, [line.begin, line.show ? h('p', line.text) : null, line.end]),
+    h(Fragment, { key: line.key }, [
+      line.begin,
+      line.show
+        ? h('p', line.href ? [line.prefix, h('a', { href: line.href }, line.text)] : line.text)
+        : null,
+      line.end,
+    ]),
   )
 }
 </script>

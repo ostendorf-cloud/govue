@@ -42,10 +42,16 @@ export type OptionalKey = Exclude<
 /** What the block renders: the tokens for the prerender, or the values. */
 export type OperatorSource = 'tokens' | OperatorFacts
 
-/** One line of the block. begin and end are empty unless it renders tokens. */
+/**
+ * One line of the block. begin and end are empty unless it renders tokens.
+ * A line with an href renders prefix, then a link with text, and a line
+ * without one renders text alone.
+ */
 export interface OperatorLine {
   key: string
+  prefix: string
   text: string
+  href: string
   show: boolean
   begin: string
   end: string
@@ -61,6 +67,42 @@ function upperSnake(name: string): string {
 /** fieldToken is the token `Fill` replaces with the value of a field. */
 export function fieldToken(name: keyof OperatorFacts): string {
   return `${TOKEN_PREFIX}${upperSnake(name)}__`
+}
+
+/** The names of the derived tokens of `Fill`, which have no line. */
+export type DerivedKey = 'EMAIL_HREF' | 'PHONE_HREF' | 'CONTENT_RESPONSIBLE_OR_NAME'
+
+/** derivedToken is the token `Fill` replaces with a value derived from the fields. */
+export function derivedToken(key: DerivedKey): string {
+  return `${TOKEN_PREFIX}${key}__`
+}
+
+/**
+ * emailHref is what `__GOVUE_OPERATOR_EMAIL_HREF__` becomes: `mailto:` and the
+ * address with every byte but letters, digits, `-._~` and `@` percent encoded.
+ */
+export function emailHref(email: string): string {
+  let out = ''
+  for (const byte of new TextEncoder().encode(email)) {
+    const c = String.fromCharCode(byte)
+    out += /[A-Za-z0-9\-._~@]/.test(c) ? c : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`
+  }
+  return `mailto:${out}`
+}
+
+/**
+ * phoneHref is what `__GOVUE_OPERATOR_PHONE_HREF__` becomes: `tel:` and the
+ * ASCII digits of the phone, a leading `+` kept. `Fill` refuses a phone with no
+ * digit, so here it is an empty string.
+ */
+export function phoneHref(phone: string): string {
+  const digits = phone.replace(/[^0-9]/g, '')
+  return digits === '' ? '' : `tel:${phone.startsWith('+') ? '+' : ''}${digits}`
+}
+
+/** contentResponsibleOrName is what `__GOVUE_OPERATOR_CONTENT_RESPONSIBLE_OR_NAME__` becomes. */
+export function contentResponsibleOrName(facts: OperatorFacts): string {
+  return facts.contentResponsible || facts.name
 }
 
 /** The labels of the optional lines and of the email, per language. */
@@ -101,21 +143,42 @@ export function operatorLines(source: OperatorSource, locale: string): OperatorL
 
   const required = (key: string, text: string): OperatorLine => ({
     key,
+    prefix: '',
     text,
+    href: '',
     show: true,
     begin: '',
     end: '',
   })
-  const optional = (name: OptionalKey): OperatorLine => {
+  // A link line: the label, then the value as the text of a link. With tokens
+  // the target is the derived token, with values it is what Fill writes.
+  const link = (
+    label: string,
+    text: string,
+    href: string,
+  ): Pick<OperatorLine, 'prefix' | 'text' | 'href'> => ({
+    prefix: label ? `${label}: ` : '',
+    text,
+    href,
+  })
+  const optional = (name: OptionalKey, href?: string): OperatorLine => {
     const key = upperSnake(name)
     return {
       key: name,
-      text: labelled(labels[name], value(name)),
+      ...(href === undefined
+        ? { prefix: '', text: labelled(labels[name], value(name)), href: '' }
+        : link(labels[name], value(name), href)),
       show: tokens || value(name) !== '',
       begin: tokens ? `${TOKEN_PREFIX}BEGIN_${key}__` : '',
       end: tokens ? `${TOKEN_PREFIX}END_${key}__` : '',
     }
   }
+  const mailHref = tokens ? derivedToken('EMAIL_HREF') : emailHref(source.email)
+  const telHref = tokens ? derivedToken('PHONE_HREF') : phoneHref(source.phone ?? '')
+  // The content responsible falls back to the name, so the line always shows.
+  const responsible = tokens
+    ? derivedToken('CONTENT_RESPONSIBLE_OR_NAME')
+    : contentResponsibleOrName(source)
 
   return [
     required('name', value('name')),
@@ -123,11 +186,14 @@ export function operatorLines(source: OperatorSource, locale: string): OperatorL
     required('street', value('street')),
     required('place', `${value('postalCode')} ${value('city')}`),
     optional('country'),
-    required('email', labelled(labels.email, value('email'))),
-    optional('phone'),
+    {
+      ...required('email', ''),
+      ...link(labels.email, value('email'), mailHref),
+    },
+    optional('phone', telHref),
     optional('register'),
     optional('vatId'),
-    optional('contentResponsible'),
+    required('contentResponsible', labelled(labels.contentResponsible, responsible)),
     optional('dataProtection'),
   ]
 }

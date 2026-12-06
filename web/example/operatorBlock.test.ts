@@ -10,7 +10,15 @@ import { createApp } from 'vue'
 import { render } from '../src/entry-server'
 import { createGovueI18n } from '../src/i18n/plugin'
 import OperatorBlock from './OperatorBlock.vue'
-import { fieldToken, operatorLines, type OperatorFacts } from './operator'
+import {
+  contentResponsibleOrName,
+  derivedToken,
+  emailHref,
+  fieldToken,
+  operatorLines,
+  phoneHref,
+  type OperatorFacts,
+} from './operator'
 import fixture from './testdata/operator.json'
 
 // The chain this file closes, with the Go test TestFrontendFillsTheOperator
@@ -88,6 +96,7 @@ describe('operator block', () => {
       'email',
       'phone',
       'vatId',
+      'contentResponsible',
     ])
   })
 
@@ -95,5 +104,72 @@ describe('operator block', () => {
     expect(fieldToken('vatId')).toBe('__GOVUE_OPERATOR_VAT_ID__')
     expect(fieldToken('contentResponsible')).toBe('__GOVUE_OPERATOR_CONTENT_RESPONSIBLE__')
     expect(fieldToken('name')).toBe('__GOVUE_OPERATOR_NAME__')
+    expect(derivedToken('EMAIL_HREF')).toBe('__GOVUE_OPERATOR_EMAIL_HREF__')
+    expect(derivedToken('PHONE_HREF')).toBe('__GOVUE_OPERATOR_PHONE_HREF__')
+    expect(derivedToken('CONTENT_RESPONSIBLE_OR_NAME')).toBe(
+      '__GOVUE_OPERATOR_CONTENT_RESPONSIBLE_OR_NAME__',
+    )
+  })
+
+  it.each(LANGS)('prerenders the derived tokens in the right places (%s)', async (lang) => {
+    const html = await render(OperatorBlock, {
+      props: { source: 'tokens' },
+      setup: (app) => {
+        app.use(createGovueI18n({ locale: lang }))
+      },
+    })
+
+    expect(html).toContain('<a href="__GOVUE_OPERATOR_EMAIL_HREF__">__GOVUE_OPERATOR_EMAIL__</a>')
+    // The phone link sits inside the PHONE line, so Fill drops it with the line.
+    expect(html).toMatch(
+      /__GOVUE_OPERATOR_BEGIN_PHONE__<p>[^<]*<a href="__GOVUE_OPERATOR_PHONE_HREF__">__GOVUE_OPERATOR_PHONE__<\/a><\/p>__GOVUE_OPERATOR_END_PHONE__/,
+    )
+    expect(html).toContain('__GOVUE_OPERATOR_CONTENT_RESPONSIBLE_OR_NAME__</p>')
+    expect(html).not.toContain('mailto:')
+    expect(html).not.toContain('tel:')
+  })
+
+  it('links the fixture as operator.Fill does', () => {
+    const lines = operatorLines(facts, 'en')
+    expect(lines.find((line) => line.key === 'email')?.href).toBe('mailto:operator@example.com')
+    // The fixture has no content responsible, so the name stands in.
+    expect(lines.find((line) => line.key === 'contentResponsible')?.text).toBe(
+      `Responsible for the content: ${facts.name}`,
+    )
+    expect(lines.find((line) => line.key === 'phone')?.href).toBe('tel:+00123456')
+  })
+
+  it('uses the content responsible when it is set', () => {
+    const set: OperatorFacts = { ...facts, contentResponsible: 'Jane Doe' }
+    expect(contentResponsibleOrName(set)).toBe('Jane Doe')
+    expect(contentResponsibleOrName(facts)).toBe(facts.name)
+    expect(operatorLines(set, 'en').find((line) => line.key === 'contentResponsible')?.text).toBe(
+      'Responsible for the content: Jane Doe',
+    )
+  })
+
+  // The same cases as TestOperator_Fill_emailHref and _phoneHref in Go.
+  it.each([
+    ['operator@example.com', 'mailto:operator@example.com'],
+    ['operator+imprint@example.com', 'mailto:operator%2Bimprint@example.com'],
+    ['a"b\'c<d>&e@example.com', 'mailto:a%22b%27c%3Cd%3E%26e@example.com'],
+    ['a&amp;b&#34;@example.com', 'mailto:a%26amp%3Bb%26%2334%3B@example.com'],
+    ['javascript:alert(1)@example.com', 'mailto:javascript%3Aalert%281%29@example.com'],
+    ['a?cc=x#y@example.com', 'mailto:a%3Fcc%3Dx%23y@example.com'],
+    ['jörg@example.com', 'mailto:j%C3%B6rg@example.com'],
+  ])('writes the mail target %s as %s', (email, want) => {
+    expect(emailHref(email)).toBe(want)
+  })
+
+  it.each([
+    ['+49 30 1234-567', 'tel:+49301234567'],
+    ['+49 (0) 30 / 1234', 'tel:+490301234'],
+    ['030 1234567', 'tel:0301234567'],
+    ['49+30 1234', 'tel:49301234'],
+    ['+49 "1" <2> & \'3\'', 'tel:+49123'],
+    ['javascript:alert(1)', 'tel:1'],
+    ['+49 ١٢٣ 7', 'tel:+497'],
+  ])('writes the phone target %s as %s', (phone, want) => {
+    expect(phoneHref(phone)).toBe(want)
   })
 })
