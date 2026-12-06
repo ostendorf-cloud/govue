@@ -38,8 +38,10 @@
 // holds it in an unexported field, or one a handler encodes with encoding/json,
 // which both write the values. Hold a pointer to the Operator in your own
 // struct and log the Operator itself, never the struct around it.
-// [Operator.Inject] and [Operator.AttributeValue] are the only ways to the data,
-// and both escape it for HTML.
+// [Operator.Inject], [Operator.AttributeValue] and [Operator.Fill] are the only
+// ways to the data, and all three escape it for HTML. Inject writes it as JSON
+// into a meta tag for the page script. Fill writes each value into the text of
+// the page through a token, so the page names the operator without a script.
 package operator
 
 import (

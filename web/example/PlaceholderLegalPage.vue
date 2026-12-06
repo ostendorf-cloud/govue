@@ -8,11 +8,15 @@ import GovueFooter from '../src/components/GovueFooter.vue'
 import GovueLegalPage from '../src/components/GovueLegalPage.vue'
 import type { LegalPage } from '../src/i18n/legal'
 import { useLanguage } from '../src/i18n/plugin'
+import OperatorBlock from './OperatorBlock.vue'
+import type { OperatorSource } from './operator'
 
 // The example's legal page. The text is a placeholder that says so. A real
 // site writes its own text here, reviewed by its owner. govue ships none.
+// With operator set, the page names the operator: the imprint and the
+// privacy page of a build with OPERATOR_PAGES=true.
 
-const props = defineProps<{ page: LegalPage }>()
+const props = defineProps<{ page: LegalPage; operator?: OperatorSource }>()
 
 const { locale } = useLanguage()
 
@@ -31,6 +35,7 @@ const placeholder = computed(() =>
 
 <template>
   <GovueLegalPage :page="props.page">
+    <OperatorBlock v-if="props.operator" :source="props.operator" />
     <section data-placeholder="legal">
       <h2 class="text-xl font-semibold text-text">{{ placeholder.heading }}</h2>
       <p class="text-base text-text">{{ placeholder.text }}</p>

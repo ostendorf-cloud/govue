@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"strings"
 	"time"
@@ -53,7 +54,21 @@ func (o Operator) Inject(build fs.FS, placeholder string, files ...string) (fs.F
 		}
 		replaced[name] = []byte(strings.ReplaceAll(string(raw), placeholder, value))
 	}
-	return overlay{FS: build, files: replaced}, nil
+	return withFiles(build, replaced), nil
+}
+
+// withFiles returns build with files served from memory. When build is
+// already an overlay of this package, the result is one overlay over the same
+// base with both sets of files, the newer content winning, so [Operator.Fill]
+// and [Operator.Inject] on one file add no second layer.
+func withFiles(build fs.FS, files map[string][]byte) fs.FS {
+	prev, ok := build.(overlay)
+	if !ok {
+		return overlay{FS: build, files: files}
+	}
+	merged := maps.Clone(prev.files)
+	maps.Copy(merged, files)
+	return overlay{FS: prev.FS, files: merged}
 }
 
 // overlay serves fixed content for some names and the build for the rest.

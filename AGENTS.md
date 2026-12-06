@@ -120,7 +120,13 @@ repeated here.
   struct that holds it by value in an unexported field, `%p` and `encoding/json` still show it:
   hold a pointer and log the `Operator` itself. `Inject` writes the operator as
   HTML escaped JSON into the meta tag a placeholder marks, and refuses a build without the
-  placeholder. It imports `envconf` only. `example/` wires it with `OPERATOR_PAGES=true`.
+  placeholder. `Fill` writes each value HTML escaped into the text of a page in place of the
+  token `__GOVUE_OPERATOR_<NAME>__`, removes an optional line between `BEGIN_` and `END_`
+  tokens when its value is empty, and refuses a page with no token or a malformed one. Both
+  compose on one file. It imports `envconf` only. `example/` wires both with
+  `OPERATOR_PAGES=true`, the prerender of `web/example/` writes the tokens only with the same
+  switch, and the frontend refuses a build with tokens while it is off.
+  `web/example/testdata/` holds the fixtures the Go and the Vitest test share.
 - `frontend` is the frontend image of a site that splits frontend and API: `New` reads the
   Vite build with the prerender output into memory and refuses a build without a 404 page or a
   legal page per language, `Run` serves it with the admin listener. Every path that answers 200
