@@ -262,3 +262,79 @@ func TestOperator_Fill_refused(t *testing.T) {
 		})
 	}
 }
+
+// TestOperator_FillAndInject runs both on one file in either order: the
+// meta tag carries the same JSON as with Inject alone, and the text carries
+// the filled values.
+func TestOperator_FillAndInject(t *testing.T) {
+	t.Parallel()
+
+	both := `<!doctype html><head><meta name="site-operator" content="` + placeholder + `"></head><body>` +
+		`<p>__GOVUE_OPERATOR_NAME__</p></body>`
+	o := hostile()
+
+	injectOnly, err := o.Inject(fstest.MapFS{"index.html": {Data: []byte(both)}}, placeholder)
+	if err != nil {
+		t.Fatalf("Inject: %v", err)
+	}
+	injectOnlyRaw, _ := fs.ReadFile(injectOnly, "index.html")
+	wantMeta, _, _ := strings.Cut(string(injectOnlyRaw), "<body>")
+
+	orders := []struct {
+		name string
+		run  func(fs.FS) (fs.FS, error)
+	}{
+		{name: "fill then inject", run: func(b fs.FS) (fs.FS, error) {
+			b, err := o.Fill(b)
+			if err != nil {
+				return nil, err
+			}
+			return o.Inject(b, placeholder)
+		}},
+		{name: "inject then fill", run: func(b fs.FS) (fs.FS, error) {
+			b, err := o.Inject(b, placeholder)
+			if err != nil {
+				return nil, err
+			}
+			return o.Fill(b)
+		}},
+	}
+	for _, tt := range orders {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			build := fstest.MapFS{
+				"index.html":    {Data: []byte(both)},
+				"assets/app.js": {Data: []byte("console.log(1)")},
+			}
+			got, err := tt.run(build)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			raw, err := fs.ReadFile(got, "index.html")
+			if err != nil {
+				t.Fatal(err)
+			}
+			head, body, ok := strings.Cut(string(raw), "<body>")
+			if !ok {
+				t.Fatalf("no body: %s", raw)
+			}
+			if head != wantMeta {
+				t.Errorf("the meta path changed:\n%s\nwant\n%s", head, wantMeta)
+			}
+			var back operator.Operator
+			if err := json.Unmarshal([]byte(html.UnescapeString(attributeOf(t, head+"<body>text</body>"))), &back); err != nil {
+				t.Fatalf("the attribute is no JSON: %v", err)
+			}
+			if back != o {
+				t.Errorf("round trip changed the operator")
+			}
+			if want := "<p>" + html.EscapeString(o.Name) + "</p></body>"; body != want {
+				t.Errorf("body = %s, want %s", body, want)
+			}
+			if asset, err := fs.ReadFile(got, "assets/app.js"); err != nil || string(asset) != "console.log(1)" {
+				t.Errorf("asset = %q, %v", asset, err)
+			}
+		})
+	}
+}

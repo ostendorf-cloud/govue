@@ -82,7 +82,8 @@ func fieldByKey(key string) (fillField, bool) {
 // nested line and a begin or end token without its partner, because such a
 // build would serve a page with a raw token or with no operator. An error
 // names the file and the rule and never a value. The result serves the changed
-// files from memory and every other name from build, like [Operator.Inject].
+// files from memory and every other name from build, like [Operator.Inject],
+// and the two compose on one file in either order.
 func (o Operator) Fill(build fs.FS, files ...string) (fs.FS, error) {
 	if len(files) == 0 {
 		files = []string{DefaultFile}
@@ -102,7 +103,7 @@ func (o Operator) Fill(build fs.FS, files ...string) (fs.FS, error) {
 		}
 		filled[name] = []byte(out)
 	}
-	return overlay{FS: build, files: filled}, nil
+	return withFiles(build, filled), nil
 }
 
 // fill replaces every token of page in one pass, so a value that holds a
