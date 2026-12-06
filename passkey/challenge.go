@@ -14,13 +14,18 @@ import (
 )
 
 // Ceremony names what a challenge was issued for. A challenge of one
-// ceremony never finishes the other.
+// ceremony never finishes another.
 type Ceremony string
 
-// The two ceremonies.
+// The three ceremonies.
 const (
 	CeremonyRegistration Ceremony = "registration"
 	CeremonyLogin        Ceremony = "login"
+
+	// CeremonySecondFactor is the passkey second step of a pending login of
+	// the two step login, see [Handlers.SecondFactorBegin]. Only
+	// [Handlers.SecondFactorFinish] finishes it.
+	CeremonySecondFactor Ceremony = "second_factor"
 )
 
 // Challenge is one pending ceremony as the [ChallengeStore] holds it.
@@ -28,9 +33,10 @@ type Challenge struct {
 	// Ceremony is what the challenge was issued for.
 	Ceremony Ceremony
 
-	// AccountID is the account a registration challenge belongs to. A
-	// registration finishes only for the same account. It is empty for a
-	// login, which binds to the browser through the cookie instead.
+	// AccountID is the account a registration or a second factor challenge
+	// belongs to. Such a ceremony finishes only for the same account. It is
+	// empty for a login, which binds to the browser through the cookie
+	// instead.
 	AccountID string
 
 	// Data is the ceremony state in a form only this package reads, the

@@ -35,7 +35,10 @@
 //
 // [Handlers.RegisterBegin], [Handlers.RegisterFinish], [Handlers.LoginBegin]
 // and [Handlers.LoginFinish] run the ceremonies, [Handlers.List] and
-// [Handlers.Delete] manage the passkeys of the logged in account. They answer
+// [Handlers.Delete] manage the passkeys of the logged in account.
+// [Handlers.SecondFactorBegin] and [Handlers.SecondFactorFinish] finish a
+// pending two step login with a passkey of its account, through
+// [Config.SecondStep], and answer 404 without it. They answer
 // JSON in the shape of the api package and check the method and the origin
 // themselves, like the account handlers. Every refused login answers 401
 // with account.CodeInvalidCredentials and one body. Rate limiting is the
