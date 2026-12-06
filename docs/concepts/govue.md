@@ -1491,6 +1491,33 @@ The design of the library and the reasoning behind it.
   on its own origin is such a page. Not verified: WebAuthn inside a Capacitor webview was not
   tested, and a native app is expected to need its own flow.
 
+#### The two step login in the web app
+
+- `GovueLoginForm` takes `steps`. `one` is the default and posts password and code in one request
+  to `path`, as before. `two` shows the password first, then the second step the server offers.
+  The answer of the password step names the offers (`totp`, `passkey`), and the form shows the
+  code field, the passkey button or both. A password only login, which a site opts into on the
+  server, emits `success` at once.
+- With `steps="two"` the `path` is a prefix: `<path>/password`, `<path>/totp` and
+  `<path>/recovery`. `passkeyPath` is the prefix of the passkey routes and is passed to the
+  passkey button. `recovery` offers the recovery code as a second step. The server answers 404
+  when it holds no recovery store, so the site sets `recovery` to what it mounted.
+- The pending login is a cookie the server sets. The form is for the cookie client only. A bearer
+  client gets no form and a development warning, as `GovueContactForm` fails closed.
+- A refused second step shows one text for a wrong code, an ended pending login and a replayed
+  cookie, as the server answers one 401. A right password of an account with no second factor is
+  the one answer that tells so, by design.
+- `GovueRecoveryCodes` is the section of an account page that makes a new set. It asks for the
+  password, shows the codes once in groups of four and drops them when they are hidden, confirmed
+  or the component unmounts. The set is in no prop, event or storage. It takes `left`, the
+  `recovery_codes_left` of a recovery code login, for a note. It refuses a bearer client.
+- `usePasskey().secondStep()` and `GovuePasskeyButton` with `mode="second"` finish the pending
+  login with a passkey after the password step, against `second-factor/begin` and
+  `second-factor/finish` under the passkey path. A dismissed prompt costs no attempt. Both work
+  with the cookie client only, like the other ceremonies.
+- `web/example/twoStepServerFake.ts` is the fake server of these tests. Its recovery codes use
+  base32 characters only, as a real code does.
+
 ### Passkeys
 
 - The `passkey` package adds WebAuthn passkeys next to the password and TOTP login, never
