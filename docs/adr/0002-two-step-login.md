@@ -97,7 +97,8 @@ carry enough entropy for a fast hash. The optional interface keeps every existin
 - A read error of `crypto/rand` fails the generation and never falls back.
 - The code is the RFC 4648 base32 encoding of the 10 bytes: exactly 16 characters, with no
   padding and no modulo bias. It is shown in groups of four.
-- Input longer than 64 bytes is refused before any other work.
+- Input longer than 64 bytes is refused before any other work on the code. It runs after the
+  pending login is taken and costs an attempt like any other wrong code.
 - Normalisation is closed: ASCII letters become upper case, and only `-` and space are dropped.
 - Any other character and any length other than 16 after normalisation refuse the code.
 - The stored hash is SHA-256 over `govue/account/recovery-code/v1`, a zero byte, the length of
