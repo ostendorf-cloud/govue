@@ -337,7 +337,10 @@ repeated here.
   issue, rotate, list, revoke and sign out of the calling device. It is a sub package so that
   `session` alone does not pull `api` in. It imports `session` and never `account`, and the
   credential check is a callback. The issue route needs a per client rate limit, like the account
-  routes that check a password. ADR 0001 is the spec.
+  routes that check a password. ADR 0001 is the spec. A `recovery_code` in the issue body goes to
+  `VerifyRecovery`, which the site wires to `account.Handlers.VerifyRecoveryLogin`, and the answer
+  carries `recovery_codes_left`, -1 for unknown, absent for a TOTP issue. "Native apps and
+  recovery" in the concept doc is the spec.
 - `middleware.AppOrigins` is the typed origin list of native apps and `middleware.AppCORS` their
   CORS handler, which takes the web `CORS`, replaces it in the chain and refuses an overlap. An
   app origin never goes into `CORSConfig`, `csrf.Protector.TrustOrigin` or any web list, and a

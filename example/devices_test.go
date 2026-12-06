@@ -368,6 +368,9 @@ func TestMapLoginError(t *testing.T) {
 	if got := mapLoginError(fmt.Errorf("login: %w", account.ErrHashingBusy)); !errors.Is(got, devicehttp.ErrBusy) {
 		t.Errorf("a busy hasher maps to %v", got)
 	}
+	if got := mapLoginError(&account.TooManyAttemptsError{RetryAfter: time.Minute}); !errors.Is(got, devicehttp.ErrTooManyAttempts) {
+		t.Errorf("a spent second factor budget maps to %v", got)
+	}
 	other := errors.New("store down")
 	if got := mapLoginError(other); !errors.Is(got, other) || errors.Is(got, devicehttp.ErrInvalidCredentials) || errors.Is(got, devicehttp.ErrBusy) {
 		t.Errorf("another error maps to %v", got)

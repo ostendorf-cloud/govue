@@ -76,7 +76,30 @@ var (
 	// capacity to check, so that the answer says nothing about the guess. The
 	// handler answers 503 with Retry-After.
 	ErrBusy = errors.New("devicehttp: verification is busy")
+
+	// ErrTooManyAttempts is what a callback returns when a budget of the
+	// account is used up, for example the second factor budget of a recovery
+	// code. The handler answers 429. [TooManyAttempts] adds the wait for the
+	// Retry-After header.
+	ErrTooManyAttempts = errors.New("devicehttp: too many attempts")
 )
+
+// attemptsError is [ErrTooManyAttempts] with the wait until the budget allows
+// the next attempt.
+type attemptsError struct {
+	retryAfter time.Duration
+}
+
+func (e *attemptsError) Error() string { return ErrTooManyAttempts.Error() }
+
+func (e *attemptsError) Unwrap() error { return ErrTooManyAttempts }
+
+// TooManyAttempts returns an error that matches [ErrTooManyAttempts] and
+// carries the wait the handler sends as Retry-After, in whole seconds. A wait
+// of zero or less sends no Retry-After.
+func TooManyAttempts(retryAfter time.Duration) error {
+	return &attemptsError{retryAfter: retryAfter}
+}
 
 // Credentials is what an app sends to get a token. The names are those of
 // account.CredentialsRequest. A product with other factors maps them in its
@@ -85,6 +108,25 @@ type Credentials struct {
 	Login    string `json:"login"`
 	Password string `json:"password"`
 	Code     string `json:"code"`
+	// RecoveryCode is a recovery code in place of Code. A request that sets
+	// it goes to [HandlerConfig.VerifyRecovery] and never to
+	// VerifyCredentials. A request that sets both is refused.
+	RecoveryCode string `json:"recovery_code"`
+}
+
+// RecoveryResult is what [HandlerConfig.VerifyRecovery] returns for a
+// recovery code it accepted.
+type RecoveryResult struct {
+	// Subject is the subject of the device session, as VerifyCredentials
+	// returns it. Required.
+	Subject string
+	// CheckedAt is the time of the credential check, taken after the
+	// callback ended every session of the account. Required, see
+	// [HandlerConfig.VerifyRecovery].
+	CheckedAt time.Time
+	// CodesLeft is the number of recovery codes the account has left, or -1
+	// when it is not known. The token answer carries it.
+	CodesLeft int
 }
 
 // IssueRequest is the body of [Handlers.Issue].
@@ -113,6 +155,11 @@ type TokenResult struct {
 	TokenID string `json:"token_id"`
 	// ExpiresAt is the end of the device session. A rotation never moves it.
 	ExpiresAt time.Time `json:"expires_at"`
+	// RecoveryCodesLeft is set on an issue with a recovery code only: the
+	// number of codes the account has left, so the app can ask for a new
+	// set, or -1 when it is not known. Every other answer leaves the field
+	// out, so an absent field and 0 stay apart.
+	RecoveryCodesLeft *int `json:"recovery_codes_left,omitempty"`
 }
 
 // DeviceInfo is one device of the caller, as [Handlers.List] shows it. It
@@ -146,8 +193,9 @@ type HandlerConfig struct {
 	// package.
 	//
 	// It returns [ErrInvalidCredentials] for every refusal and [ErrBusy] when
-	// it has no capacity. Any other error is answered as an opaque 500. The
-	// subject must not be empty on success.
+	// it has no capacity. [ErrTooManyAttempts] answers 429 here too. Any other
+	// error is answered as an opaque 500. The subject must not be empty on
+	// success.
 	//
 	// The handler takes the time of the check before it calls this function,
 	// as ADR 0001 requires, so a password change that lands during a slow
@@ -155,6 +203,31 @@ type HandlerConfig struct {
 	// stored credential only after it is called, and never cache the result of
 	// an earlier check.
 	VerifyCredentials func(ctx context.Context, c Credentials) (subject string, err error)
+
+	// VerifyRecovery checks an issue that carries a recovery code. Optional:
+	// without it a request with a recovery code answers 400. It gets the
+	// login, the password and the recovery code, and returns the subject,
+	// the time of the check and the codes left.
+	//
+	// Using a recovery code ends every session of the account, device
+	// sessions included. That end stamps the device store, and the store
+	// refuses a device whose time of check is not after the stamp. The
+	// handler therefore cannot take the time before the call, as it does for
+	// VerifyCredentials. The callback takes CheckedAt after the end of the
+	// sessions, and then checks again that the account and its password are
+	// the ones it verified, so a password change that lands before that
+	// check refuses the issue and one that lands after it stamps the store
+	// again and makes the issue stale.
+	//
+	// The handler refuses a CheckedAt that is zero, before the request
+	// reached the callback or after it returned, with an opaque 500.
+	//
+	// It returns [ErrInvalidCredentials] for every refusal, a wrong or spent
+	// code included, [ErrTooManyAttempts] when the budget of the account is
+	// used up and [ErrBusy] when it has no capacity. Any other error is
+	// answered as an opaque 500. The code is used up once the callback
+	// accepted it, so a 409 or a 503 of the issue after it costs the code.
+	VerifyRecovery func(ctx context.Context, c Credentials) (RecoveryResult, error)
 
 	// DeviceName is an optional naming policy. It gets the validated name the
 	// app sent, which may be empty, and returns the name to store, for example
@@ -192,6 +265,7 @@ type HandlerConfig struct {
 type Handlers struct {
 	sessions     *session.Manager
 	verify       func(ctx context.Context, c Credentials) (string, error)
+	recovery     func(ctx context.Context, c Credentials) (RecoveryResult, error)
 	name         func(string) (string, error)
 	cross        *http.CrossOriginProtection // trusts this origin only
 	issueCross   *http.CrossOriginProtection // trusts IssueTrustedOrigins too
@@ -242,6 +316,7 @@ func NewHandlers(cfg HandlerConfig) (*Handlers, error) {
 	return &Handlers{
 		sessions:     cfg.Sessions,
 		verify:       cfg.VerifyCredentials,
+		recovery:     cfg.VerifyRecovery,
 		name:         cfg.DeviceName,
 		cross:        http.NewCrossOriginProtection(),
 		issueCross:   issueCross,
@@ -271,6 +346,11 @@ func NewHandlers(cfg HandlerConfig) (*Handlers, error) {
 // the same place, before any credential is checked, so no code is consumed.
 // Every refusal of the callback answers 401 with one body.
 //
+// A body with a recovery_code goes to [HandlerConfig.VerifyRecovery] instead
+// of VerifyCredentials, and its answer carries recovery_codes_left. A body
+// with both code and recovery_code, and a recovery_code while VerifyRecovery
+// is nil, answer 400 before any credential is checked.
+//
 // The route needs a per client rate limit in front of it. See the package
 // documentation.
 func (h *Handlers) Issue() http.Handler {
@@ -279,23 +359,37 @@ func (h *Handlers) Issue() http.Handler {
 		if err := h.decode(r, &req); err != nil {
 			return err
 		}
+		withRecovery := req.RecoveryCode != ""
+		if withRecovery && (req.Code != "" || h.recovery == nil) {
+			return api.Invalid("the recovery code is not accepted here").
+				WithDetails(map[string]any{"recovery_code": DetailInvalid})
+		}
 		name, err := h.deviceName(req.DeviceName)
 		if err != nil {
 			return err
 		}
 
-		// The time of the check is taken before the verification reads the
-		// stored credential. ADR 0001 explains why the order matters.
-		checkedAt := h.now()
-		subject, err := h.verify(r.Context(), req.Credentials)
-		switch {
-		case err == nil:
-		case errors.Is(err, ErrInvalidCredentials):
-			return api.New(http.StatusUnauthorized, CodeInvalidCredentials, messageInvalidCredentials)
-		case errors.Is(err, ErrBusy):
-			return busy()
-		default:
-			return api.Internal(fmt.Errorf("devicehttp: verify credentials: %w", err))
+		var (
+			subject   string
+			checkedAt time.Time
+			codesLeft *int
+		)
+		if withRecovery {
+			res, err := h.verifyRecovery(r.Context(), req.Credentials)
+			if err != nil {
+				return err
+			}
+			subject, checkedAt = res.Subject, res.CheckedAt
+			left := max(res.CodesLeft, -1)
+			codesLeft = &left
+		} else {
+			// The time of the check is taken before the verification reads
+			// the stored credential. ADR 0001 explains why the order matters.
+			checkedAt = h.now()
+			subject, err = h.verify(r.Context(), req.Credentials)
+			if err != nil {
+				return verifyError("verify credentials", err)
+			}
 		}
 		if subject == "" {
 			return api.Internal(errors.New("devicehttp: verify credentials: the subject is empty"))
@@ -319,8 +413,50 @@ func (h *Handlers) Issue() http.Handler {
 		logging.FromContext(r.Context()).InfoContext(r.Context(), "devicehttp: device token issued",
 			"device_id", device.ID, "subject", device.Subject)
 
-		return api.Write(w, http.StatusCreated, TokenResult{Token: token, TokenID: device.ID, ExpiresAt: device.ExpiresAt})
+		return api.Write(w, http.StatusCreated, TokenResult{
+			Token: token, TokenID: device.ID, ExpiresAt: device.ExpiresAt, RecoveryCodesLeft: codesLeft,
+		})
 	})
+}
+
+// verifyRecovery calls [HandlerConfig.VerifyRecovery] and checks the time of
+// the check it returns: not zero, not before the call and not after it. A time
+// outside that window is a bug of the callback, answered as an opaque 500, so
+// it can never move the check before the end of the sessions it ran.
+func (h *Handlers) verifyRecovery(ctx context.Context, c Credentials) (RecoveryResult, error) {
+	start := h.now()
+	res, err := h.recovery(ctx, c)
+	if err != nil {
+		return RecoveryResult{}, verifyError("verify recovery", err)
+	}
+	if end := h.now(); res.CheckedAt.IsZero() || res.CheckedAt.Before(start) || res.CheckedAt.After(end) {
+		return RecoveryResult{}, api.Internal(errors.New("devicehttp: verify recovery: the time of the check is outside the call"))
+	}
+
+	return res, nil
+}
+
+// verifyError maps an error of a verification callback to its answer. A
+// refusal is the one 401, whatever the callback checked.
+func verifyError(stage string, err error) error {
+	switch {
+	case errors.Is(err, ErrInvalidCredentials):
+		return api.New(http.StatusUnauthorized, CodeInvalidCredentials, messageInvalidCredentials)
+	case errors.Is(err, ErrTooManyAttempts):
+		var (
+			wait time.Duration
+			ae   *attemptsError
+		)
+		if errors.As(err, &ae) {
+			wait = ae.retryAfter
+		}
+
+		return api.TooManyRequests(max(wait, 0))
+	case errors.Is(err, ErrBusy):
+		return busy()
+	default:
+		return api.Internal(fmt.Errorf("devicehttp: %s: %w", stage, err))
+	}
 }
 
 // Rotate replaces the token of the calling device and answers 200 with a

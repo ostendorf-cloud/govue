@@ -21,12 +21,24 @@ import (
 type testClock struct {
 	mu  sync.Mutex
 	now time.Time
+	// tick moves the clock after every read when set, like a real clock
+	// between two reads.
+	tick time.Duration
 }
 
 func (c *testClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.now
+	now := c.now
+	c.now = c.now.Add(c.tick)
+	return now
+}
+
+// Tick makes every later read move the clock by d.
+func (c *testClock) Tick(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tick = d
 }
 
 func (c *testClock) Add(d time.Duration) {

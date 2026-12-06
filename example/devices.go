@@ -24,7 +24,8 @@ const authPrefix = "/api/v1/auth"
 //
 // The token is issued after the same check as the cookie login: login,
 // password and a TOTP code. The code is consumed, so each issue needs the next
-// one.
+// one. A recovery code takes the place of the TOTP code for a lost
+// authenticator.
 func (a *app) buildDevices(service *account.Service) error {
 	handlers, err := devicehttp.NewHandlers(devicehttp.HandlerConfig{
 		Sessions: a.sessions,
@@ -36,6 +37,22 @@ func (a *app) buildDevices(service *account.Service) error {
 			// The account id is the subject of every session, so one EndAll
 			// at a password change reaches the cookie and the device ones.
 			return id.ID, nil
+		},
+		// A recovery code instead of the TOTP code: the password step and the
+		// recovery step of the two step login in one call, on the budget the
+		// cookie steps use. It ends every session of the account, device ones
+		// included, and the time of the check comes after that end.
+		VerifyRecovery: func(ctx context.Context, c devicehttp.Credentials) (devicehttp.RecoveryResult, error) {
+			step, err := a.accounts.VerifyRecoveryLogin(ctx, c.Login, c.Password, c.RecoveryCode)
+			if err != nil {
+				return devicehttp.RecoveryResult{}, mapLoginError(err)
+			}
+
+			return devicehttp.RecoveryResult{
+				Subject:   step.Identity.ID,
+				CheckedAt: step.CheckedAt,
+				CodesLeft: step.RecoveryCodesLeft,
+			}, nil
 		},
 		// The same clock as the session manager, because the store compares
 		// the time of the credential check with the time of an EndAll.
@@ -125,14 +142,18 @@ func (a *app) corsMiddleware() middleware.Middleware {
 	return a.appCORS.Middleware
 }
 
-// mapLoginError turns what account.Service.Login returns into the two errors
-// devicehttp knows. Anything else passes on and is answered as an opaque 500.
+// mapLoginError turns what account.Service.Login and
+// account.Handlers.VerifyRecoveryLogin return into the errors devicehttp
+// knows. Anything else passes on and is answered as an opaque 500.
 func mapLoginError(err error) error {
+	var tooMany *account.TooManyAttemptsError
 	switch {
 	case errors.Is(err, account.ErrInvalidCredentials):
 		return devicehttp.ErrInvalidCredentials
 	case errors.Is(err, account.ErrHashingBusy):
 		return devicehttp.ErrBusy
+	case errors.As(err, &tooMany):
+		return devicehttp.TooManyAttempts(tooMany.RetryAfter)
 	}
 
 	return err
