@@ -131,7 +131,7 @@ carry enough entropy for a fast hash. The optional interface keeps every existin
 - A peek that refuses does not consume the pending record.
 - A failed passkey second step neither peeks nor takes `SecondFactorKey`. A forged assertion is
   not guessable, and a shared budget would let a password holder lock out the owner's passkey.
-  The five attempts of the record and the per client limiter bound it. Owner decision pending.
+  The five attempts of the record and the per client limiter bound it. Owner decision of 2026-12-06.
 
 ### API
 
