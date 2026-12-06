@@ -42,6 +42,38 @@ func (s *failingPending) Take(ctx context.Context, key string) (account.PendingL
 	return s.MemoryPendingStore.Take(ctx, key)
 }
 
+// staleStore is a PendingStore that misses the expiry and the attempt rules:
+// Take hands out the real record, bound to the account and its hash, with
+// stale changes the test sets, as a faulty adapter would.
+type staleStore struct {
+	*account.MemoryPendingStore
+
+	stale func(p *account.PendingLogin)
+}
+
+func (s *staleStore) Take(ctx context.Context, key string) (account.PendingLogin, error) {
+	p, err := s.MemoryPendingStore.Take(ctx, key)
+	if err == nil {
+		s.stale(&p)
+	}
+
+	return p, err
+}
+
+// emptySecretStore answers FindByLogin with a TOTP counter above zero and no
+// secret, a state the memory store never produces.
+type emptySecretStore struct {
+	account.Store
+}
+
+func (s emptySecretStore) FindByLogin(ctx context.Context, login string) (account.Record, error) {
+	rec, err := s.Store.FindByLogin(ctx, login)
+	rec.TOTPCounter = 5
+	rec.TOTPSecret = ""
+
+	return rec, err
+}
+
 // withFailingPending gives the fixture a pending store the test can fail.
 func withFailingPending(t *testing.T, f *fixture) *failingPending {
 	t.Helper()
@@ -200,6 +232,9 @@ func TestLoginPassword_secondFactors(t *testing.T) {
 		hasPasskey func(context.Context, string) (bool, error)
 		allowOnly  bool
 
+		// emptySecret gives the account a counter above zero and no secret.
+		emptySecret bool
+
 		wantErr     error
 		wantPending bool
 		wantTOTP    bool
@@ -209,6 +244,8 @@ func TestLoginPassword_secondFactors(t *testing.T) {
 		{name: "unconfirmed totp, no passkey", wantErr: account.ErrNoSecondFactor},
 		{name: "unconfirmed totp, no passkey callback answers false", hasPasskey: answer(false, nil), wantErr: account.ErrNoSecondFactor},
 		{name: "unconfirmed totp, password only allowed", allowOnly: true, wantSignIn: true},
+		{name: "counter but no secret, password only allowed", emptySecret: true, allowOnly: true, wantSignIn: true},
+		{name: "counter but no secret", emptySecret: true, wantErr: account.ErrNoSecondFactor},
 		{name: "unconfirmed totp, passkey", hasPasskey: answer(true, nil), wantPending: true, wantPasskey: true},
 		{name: "confirmed totp and passkey", confirm: true, hasPasskey: answer(true, nil), wantPending: true, wantTOTP: true, wantPasskey: true},
 		{name: "confirmed totp, password only allowed", confirm: true, allowOnly: true, wantPending: true, wantTOTP: true},
@@ -225,6 +262,9 @@ func TestLoginPassword_secondFactors(t *testing.T) {
 				f.hasPasskey = tt.hasPasskey
 				f.allowPasswordOnly = tt.allowOnly
 				pending = withFailingPending(t, f)
+				if tt.emptySecret {
+					f.store.Store = emptySecretStore{Store: f.memory}
+				}
 			})
 
 			var want account.Identity
@@ -548,6 +588,47 @@ func TestLoginTOTP_endsTheLogin(t *testing.T) {
 
 			step, err := f.svc.LoginTOTP(t.Context(), token, f.code(t, secret, 0))
 			wantEnded(t, step, err)
+
+			if events := strings.Join(f.events.all(), "\n"); strings.Contains(events, "AdvanceTOTPCounter") {
+				t.Errorf("a refused second step consumed the code:\n%s", events)
+			}
+		})
+	}
+}
+
+// TestLoginTOTP_storeMissesTheRules pins the service's own check of expiry and
+// attempts after Take, for an adapter that misses them.
+func TestLoginTOTP_storeMissesTheRules(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		stale func(now time.Time, p *account.PendingLogin)
+	}{
+		{"expired record", func(now time.Time, p *account.PendingLogin) { p.ExpiresAt = now.Add(-time.Second) }},
+		{"record expiring now", func(now time.Time, p *account.PendingLogin) { p.ExpiresAt = now }},
+		{"no attempts left", func(_ time.Time, p *account.PendingLogin) { p.AttemptsLeft = 0 }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixtureWith(t, func(f *fixture) {
+				memory, err := account.NewMemoryPendingStore(account.MemoryPendingConfig{Now: f.now})
+				if err != nil {
+					t.Fatalf("NewMemoryPendingStore: %v", err)
+				}
+				f.pending = &staleStore{
+					MemoryPendingStore: memory,
+					stale:              func(p *account.PendingLogin) { tt.stale(f.now(), p) },
+				}
+			})
+			_, secret := f.confirmed(t)
+			step := passwordStep(t, f)
+
+			got, err := f.svc.LoginTOTP(t.Context(), step.Pending, f.code(t, secret, 0))
+			wantEnded(t, got, err)
 
 			if events := strings.Join(f.events.all(), "\n"); strings.Contains(events, "AdvanceTOTPCounter") {
 				t.Errorf("a refused second step consumed the code:\n%s", events)
