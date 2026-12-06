@@ -1081,16 +1081,24 @@ The design of the library and the reasoning behind it.
   stores in it have no sleep, so the races they show are as narrow as in a real adapter.
 - `accounttest.MemoryStore` is an in memory store that passes the suite, for tests of code
   built on `account`.
-- Password and TOTP are checked in one login call, as before. A two step login needs somewhere
-  to keep a half authenticated state, which is a second session to design and expire.
+- `Service.Login` checks password and TOTP in one call, as before, and stays. A two step login
+  sits next to it: `LoginPassword` checks the password and leaves a half authenticated state,
+  and `LoginTOTP`, the passkey second step or `LoginRecovery` finishes it. That state lives in
+  a server side `PendingStore` with an atomic `Take`, five minutes and five attempts long, bound
+  to the password hash. [ADR 0002](../adr/0002-two-step-login.md) holds the contract.
+- A password alone yields no session in the two step login. `ServiceConfig.AllowPasswordOnly`
+  is the opt in for an account with no second factor, off by default.
 - Every refused login answers `ErrInvalidCredentials`, and a login against an unknown account
   pays one derivation, as a wrong password does, so neither the answer nor the work tells which
   part of a guess was right. The service section below says where the cost of that derivation
   differs.
 - Passkeys are meant to follow in a separate `passkey` package with its own store, beside TOTP
   rather than replacing it. Losing one device must not lock somebody out of their records.
-- Recovery codes are not part of the first version. Losing both the TOTP device and every
-  passkey then locks the account, and the documentation has to say so.
+- Recovery codes cover the loss of both the TOTP device and every passkey. A set is ten codes
+  of 80 random bits, stored as SHA-256 hashes through the optional `account.RecoveryStore`, so
+  `account.Store` gains no method. A used code ends every session of the account. ADR 0002
+  holds the contract. A product without a `RecoveryStore` has no recovery path, and the
+  documentation has to say so.
 
 #### Password hashing
 
@@ -1285,8 +1293,10 @@ The design of the library and the reasoning behind it.
 - `account` imports `api` and `logging`, for the error shape and the strict decoder. A second error
   shape for the account routes would be worth more than the import only if a product wanted one,
   and `api` imports nothing but `logging`, so it pulls no session code in.
-- One login call checks the password and the code, as the service does. There is no half logged
-  in state between two requests. The confirm handler starts a session as well: it proved both
+- The one shot login handler checks the password and the code in one call, as `Service.Login`
+  does, with no half logged in state between two requests. The two step handlers keep that
+  state in the `PendingStore` of ADR 0002, behind the cookie `__Host-govue-login-pending`, for
+  the cookie client only. The confirm handler starts a session as well: it proved both
   factors, the service says the caller may, and without it the person would have to wait for the
   next code, since the confirming code is consumed. A product that wants no session there has no
   switch for it yet. Whether it should is open.
@@ -1663,8 +1673,10 @@ The design of the library and the reasoning behind it.
 - Today a native app needs a cookie client for passkeys, as a browser has: the routes set a
   challenge cookie and start a cookie session. An app that signs in with a device token does not
   use them in this version.
-- Recovery codes are a follow up. Until then, an account that loses its TOTP device and every
-  passkey is locked out, and only an operator can let the person back in.
+- Recovery codes follow ADR 0002, and a passkey can be the second step after the password
+  through `SecondFactorBegin` and `SecondFactorFinish`. Both are for the cookie client only. An
+  app that signs in with a device token keeps the one shot issue of `devicehttp` and has no
+  recovery path of its own. A recovery path for a bearer client is a follow up.
 
 ### Database
 
