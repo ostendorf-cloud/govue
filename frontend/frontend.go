@@ -202,6 +202,8 @@ type Server struct {
 	// registry is the one the metrics handler serves and the public chain
 	// records into.
 	registry *metrics.Registry
+	// httpMetrics is the request metrics of the public chain, on registry.
+	httpMetrics *metrics.HTTP
 	// views is Config.Analytics, nil when the site counts nothing.
 	views *analytics.Client
 }
@@ -329,7 +331,7 @@ func New(cfg Config) (*Server, error) {
 			func() float64 { return float64(views.Stats().Dropped) })
 	}
 
-	srv := &Server{logger: cfg.Logger, health: health.New(), views: cfg.Analytics, registry: registry}
+	srv := &Server{logger: cfg.Logger, health: health.New(), views: cfg.Analytics, registry: registry, httpMetrics: httpMetrics}
 	// The view counter wraps the mux directly, so the pattern the mux sets is
 	// still seen.
 	site := views.Middleware(mux)
@@ -418,6 +420,21 @@ func (s *Server) Health() *health.Registry { return s.health }
 // call, in both modes of New. The frontend never registers anything of the
 // site and never reads from it.
 func (s *Server) Registry() *metrics.Registry { return s.registry }
+
+// HTTPMiddleware returns the request metrics middleware of the public chain,
+// the one that fills http_requests_total and the other http_* metrics of the
+// registry. A site that serves its own route in front of Handler wraps that
+// route with it, so the route counts by its pattern like a page does.
+//
+// Wrap only a route the site serves itself, on the site's own mux, so that
+// r.Pattern is the route pattern and never the raw path. A second
+// metrics.NewHTTP on Registry panics, because the names are taken, and one on
+// another registry is never scraped. A request that Handler answers is
+// already counted: wrapping it again would count it twice. It is the same
+// middleware on every call, in both modes of New.
+func (s *Server) HTTPMiddleware() func(http.Handler) http.Handler {
+	return s.httpMetrics.Middleware
+}
 
 // Run serves Handler on addr and MetricsHandler on metricsAddr with
 // httpserver.RunMetrics until ctx is cancelled, and fails readiness before the

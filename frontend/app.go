@@ -248,8 +248,9 @@ func newApp(cfg Config) (*Server, error) {
 	}
 
 	registry := metrics.NewRegistry()
-	srv := &Server{logger: cfg.Logger, health: health.New(), registry: registry}
-	srv.handler = publicChain(handler, notFound, cfg.Logger, security, metrics.NewHTTP(registry),
+	httpMetrics := metrics.NewHTTP(registry)
+	srv := &Server{logger: cfg.Logger, health: health.New(), registry: registry, httpMetrics: httpMetrics}
+	srv.handler = publicChain(handler, notFound, cfg.Logger, security, httpMetrics,
 		middleware.AccessLog{ClientIP: resolver})
 	srv.metrics = metricsPortHandler(srv.health, metrics.Handler(registry), cfg.Logger)
 	return srv, nil
