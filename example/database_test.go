@@ -21,7 +21,7 @@ func TestExampleRunsWithoutADatabase(t *testing.T) {
 		t.Fatal("a database was opened without DB_HOST")
 	}
 	rec := httptest.NewRecorder()
-	a.adminHandler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+	a.metricsPortHandler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
 	if rec.Code != http.StatusOK {
 		t.Errorf("GET /readyz = %d, want 200 without a database", rec.Code)
 	}

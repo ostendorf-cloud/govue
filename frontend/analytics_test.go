@@ -201,7 +201,7 @@ func TestDroppedViewsAreOnTheFrontendMetrics(t *testing.T) {
 	if dropped == 0 {
 		t.Fatal("no view was dropped, the test does not test the counter")
 	}
-	scrape := body(t, do(t, s.AdminHandler(), http.MethodGet, "/metrics", nil))
+	scrape := body(t, do(t, s.MetricsHandler(), http.MethodGet, "/metrics", nil))
 	line := "analytics_views_dropped_total " + strconv.FormatUint(dropped, 10)
 	if !strings.Contains(scrape, line) {
 		t.Errorf("the metrics lack %q:\n%s", line, scrape)
@@ -267,7 +267,7 @@ func TestRunClosesTheClientWhenItReturns(t *testing.T) {
 }
 
 func TestWithoutAnalyticsNoDropCounter(t *testing.T) {
-	scrape := body(t, do(t, newServer(t).AdminHandler(), http.MethodGet, "/metrics", nil))
+	scrape := body(t, do(t, newServer(t).MetricsHandler(), http.MethodGet, "/metrics", nil))
 	if strings.Contains(scrape, "analytics_views_dropped_total") {
 		t.Error("a frontend without analytics reports a drop counter")
 	}

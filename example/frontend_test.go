@@ -138,10 +138,10 @@ func TestFrontendServesTheBuildThroughTheRealChain(t *testing.T) {
 		t.Errorf("POST /notes: status %d, want 405, the frontend has no API", res.StatusCode)
 	}
 
-	admin := s.AdminHandler()
+	metricsPort := s.MetricsHandler()
 	for _, target := range []string{"/healthz", "/readyz", "/metrics"} {
-		if res := do(t, admin, http.MethodGet, target, nil); res.StatusCode != http.StatusOK {
-			t.Errorf("admin %s: status %d", target, res.StatusCode)
+		if res := do(t, metricsPort, http.MethodGet, target, nil); res.StatusCode != http.StatusOK {
+			t.Errorf("metrics port %s: status %d", target, res.StatusCode)
 		}
 	}
 }

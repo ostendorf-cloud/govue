@@ -8,11 +8,11 @@
 // single slow or idle client would otherwise hold a connection, and the
 // handler goroutine serving it, open forever.
 //
-// RunAdmin and ServeAdmin run a second, administrative listener alongside
-// the first, for traffic that must never share the application's own
-// Ingress route: metrics for a scraper, and anything else reached directly
+// RunMetrics and ServeMetrics run a second listener, the metrics port,
+// alongside the first, for traffic that must never share the application's
+// own Ingress route: metrics for a scraper, and anything else reached directly
 // inside the cluster rather than from outside it. The two listeners are
-// stopped by one cancelled context and drained together. See [AdminConfig]
+// stopped by one cancelled context and drained together. See [MetricsConfig]
 // for what belongs there, and docs/concepts/govue.md for the reasoning.
 package httpserver
 
@@ -37,7 +37,7 @@ const (
 	DefaultMaxHeaderBytes    = 64 << 10
 	// DefaultDrainDelay is the gap between running BeforeShutdown and closing
 	// the listener, so a load balancer has time to notice a failing readiness
-	// check and stop sending new requests before they are refused. ServeAdmin
+	// check and stop sending new requests before they are refused. ServeMetrics
 	// waits it once, for both listeners together.
 	DefaultDrainDelay = 2 * time.Second
 	// DefaultShutdownTimeout bounds how long requests already in flight may
@@ -46,8 +46,8 @@ const (
 )
 
 // Config describes the server to run. Handler and Logger are always
-// required. Addr is required only for Run and RunAdmin; a caller using
-// Serve or ServeAdmin already has a listener. Every other field has a
+// required. Addr is required only for Run and RunMetrics; a caller using
+// Serve or ServeMetrics already has a listener. Every other field has a
 // default applied when left at its zero value.
 type Config struct {
 	Addr    string
@@ -96,7 +96,7 @@ func (c *Config) applyDefaults() {
 }
 
 // validate reports every missing required field at once. needAddr is false
-// for Serve and ServeAdmin, which take a listener instead of an address.
+// for Serve and ServeMetrics, which take a listener instead of an address.
 func (c Config) validate(needAddr bool) error {
 	var problems []error
 	if needAddr && c.Addr == "" {
@@ -114,8 +114,8 @@ func (c Config) validate(needAddr bool) error {
 // Run opens a TCP listener on cfg.Addr and serves on it until ctx is
 // cancelled. It is the entry point for an app that does not already have a
 // listener and wants exactly one; Serve is for one that already has a
-// listener, and RunAdmin is for one that also wants a second, administrative
-// listener.
+// listener, and RunMetrics is for one that also wants a second listener, the
+// metrics port.
 func Run(ctx context.Context, cfg Config) error {
 	cfg.applyDefaults()
 	if err := cfg.validate(true); err != nil {
@@ -183,14 +183,14 @@ func Serve(ctx context.Context, cfg Config, listener net.Listener) error {
 	return shutdownServer(ctx, cfg.Logger, cfg.ShutdownTimeout, listener.Addr().String(), srv, serveErr)
 }
 
-// AdminConfig describes the second, administrative listener RunAdmin and
-// ServeAdmin run alongside the primary one: metrics for a scraper, and
+// MetricsConfig describes the second listener, the metrics port, RunMetrics and
+// ServeMetrics run alongside the primary one: metrics for a scraper, and
 // anything else that must never reach the same listener, and therefore the
 // same Ingress, as the application's own traffic. See docs/concepts/govue.md
 // for what belongs here and what does not.
 //
-// Handler is required whenever this is passed to RunAdmin with Addr set, or
-// to ServeAdmin at all. Logger defaults to the primary Config's Logger when
+// Handler is required whenever this is passed to RunMetrics with Addr set, or
+// to ServeMetrics at all. Logger defaults to the primary Config's Logger when
 // left nil. The per-connection settings below follow Config's own documented
 // defaults.
 //
@@ -198,7 +198,7 @@ func Serve(ctx context.Context, cfg Config, listener net.Listener) error {
 // here: shutdown is driven once, from the primary Config, so the two
 // listeners always drain together instead of two independently configured
 // steps that could disagree.
-type AdminConfig struct {
+type MetricsConfig struct {
 	Addr    string
 	Handler http.Handler
 	Logger  *slog.Logger
@@ -210,12 +210,12 @@ type AdminConfig struct {
 	MaxHeaderBytes    int
 }
 
-// toConfig builds the Config ServeAdmin runs the admin listener with: this
-// AdminConfig's own address, handler and per-connection timeouts, falling
+// toConfig builds the Config ServeMetrics runs the metrics port with: this
+// MetricsConfig's own address, handler and per-connection timeouts, falling
 // back to primaryLogger when Logger is left nil. Every shutdown-related
-// field stays at its zero value here; ServeAdmin fills those from the
+// field stays at its zero value here; ServeMetrics fills those from the
 // primary Config instead, never from this one.
-func (a AdminConfig) toConfig(primaryLogger *slog.Logger) Config {
+func (a MetricsConfig) toConfig(primaryLogger *slog.Logger) Config {
 	logger := a.Logger
 	if logger == nil {
 		logger = primaryLogger
@@ -232,39 +232,39 @@ func (a AdminConfig) toConfig(primaryLogger *slog.Logger) Config {
 	}
 }
 
-// RunAdmin opens a TCP listener on cfg.Addr and, when admin.Addr is not
-// empty, a second one on admin.Addr, then runs ServeAdmin on both until ctx
+// RunMetrics opens a TCP listener on cfg.Addr and, when metrics.Addr is not
+// empty, a second one on metrics.Addr, then runs ServeMetrics on both until ctx
 // is cancelled.
 //
-// An empty admin.Addr runs cfg alone, exactly as Run would, including its
-// error behaviour: an application that wants no admin listener needs no
-// special case to say so, only to leave AdminConfig unset.
+// An empty metrics.Addr runs cfg alone, exactly as Run would, including its
+// error behaviour: an application that wants no metrics port needs no
+// special case to say so, only to leave MetricsConfig unset.
 //
 // Both configs are validated before either listener is opened, and the
-// primary listener is closed again if opening the admin one fails, so a
-// misconfigured admin listener never leaves the primary one bound with
+// primary listener is closed again if opening the metrics one fails, so a
+// misconfigured metrics port never leaves the primary one bound with
 // nothing serving it.
-func RunAdmin(ctx context.Context, cfg Config, admin AdminConfig) error {
-	return runAdmin(ctx, cfg, admin, func(ctx context.Context, addr string) (net.Listener, error) {
+func RunMetrics(ctx context.Context, cfg Config, metrics MetricsConfig) error {
+	return runMetrics(ctx, cfg, metrics, func(ctx context.Context, addr string) (net.Listener, error) {
 		return (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	})
 }
 
 // listenFunc opens a TCP listener on addr, the shape of
-// (*net.ListenConfig).Listen with the network fixed to "tcp". runAdmin takes
+// (*net.ListenConfig).Listen with the network fixed to "tcp". runMetrics takes
 // one as a parameter instead of calling net.Listen directly, which is the
-// seam a test needs to exercise the admin listener failing to bind after the
+// seam a test needs to exercise the metrics port failing to bind after the
 // primary already succeeded: AGENTS.md forbids a test that binds a real
 // port, and a package level variable standing in for this would be the
 // global mutable state go-conventions rules out, so the seam is a parameter,
 // not a var.
 type listenFunc func(ctx context.Context, addr string) (net.Listener, error)
 
-// runAdmin is RunAdmin's body, with listen taking the place of the two
+// runMetrics is RunMetrics's body, with listen taking the place of the two
 // net.Listen calls so a fake can make the second one fail without binding a
 // real port.
-func runAdmin(ctx context.Context, cfg Config, admin AdminConfig, listen listenFunc) error {
-	if admin.Addr == "" {
+func runMetrics(ctx context.Context, cfg Config, metrics MetricsConfig, listen listenFunc) error {
+	if metrics.Addr == "" {
 		return Run(ctx, cfg)
 	}
 
@@ -272,30 +272,30 @@ func runAdmin(ctx context.Context, cfg Config, admin AdminConfig, listen listenF
 	if err := cfg.validate(true); err != nil {
 		return fmt.Errorf("http server: %w", err)
 	}
-	adminCfg := admin.toConfig(cfg.Logger)
-	// adminCfg.ShutdownTimeout and adminCfg.DrainDelay get defaulted here
-	// along with every other field, but ServeAdmin never reads either one:
+	metricsCfg := metrics.toConfig(cfg.Logger)
+	// metricsCfg.ShutdownTimeout and metricsCfg.DrainDelay get defaulted here
+	// along with every other field, but ServeMetrics never reads either one:
 	// shutdown for both listeners is driven from cfg, the primary Config,
-	// alone, by design, see AdminConfig's own doc comment.
-	adminCfg.applyDefaults()
-	if err := adminCfg.validate(true); err != nil {
-		return fmt.Errorf("http server: admin: %w", err)
+	// alone, by design, see MetricsConfig's own doc comment.
+	metricsCfg.applyDefaults()
+	if err := metricsCfg.validate(true); err != nil {
+		return fmt.Errorf("http server: metrics: %w", err)
 	}
 
 	listener, err := listen(ctx, cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("http server: %w", listenFailure("Config.Addr", err))
 	}
-	adminListener, err := listen(ctx, adminCfg.Addr)
+	metricsListener, err := listen(ctx, metricsCfg.Addr)
 	if err != nil {
 		_ = listener.Close()
-		return fmt.Errorf("http server: admin: %w", listenFailure("AdminConfig.Addr", err))
+		return fmt.Errorf("http server: metrics: %w", listenFailure("MetricsConfig.Addr", err))
 	}
 
-	return ServeAdmin(ctx, cfg, listener, admin, adminListener)
+	return ServeMetrics(ctx, cfg, listener, metrics, metricsListener)
 }
 
-// ServeAdmin runs cfg on listener and admin on adminListener until ctx is
+// ServeMetrics runs cfg on listener and metrics on metricsListener until ctx is
 // cancelled, then shuts both down as one unit: cfg.BeforeShutdown runs
 // exactly once, both listeners then wait cfg.DrainDelay concurrently rather
 // than one after the other, and both get cfg.ShutdownTimeout to let a
@@ -304,7 +304,7 @@ func runAdmin(ctx context.Context, cfg Config, admin AdminConfig, listen listenF
 //
 // A failure on either listener before shutdown starts stops the other
 // immediately: its *http.Server is closed and its Serve goroutine is waited
-// on before ServeAdmin returns with the one error that actually caused the
+// on before ServeMetrics returns with the one error that actually caused the
 // stop, so neither listener, and neither goroutine, is left running because
 // its sibling died. A failure once shutdown has started, from either
 // listener's own Shutdown call or its Serve goroutine's own exit, is
@@ -312,28 +312,28 @@ func runAdmin(ctx context.Context, cfg Config, admin AdminConfig, listen listenF
 // listener is already stopping on its own terms, so there is no longer a
 // healthy sibling to cut short, only two independent results to report
 // honestly.
-func ServeAdmin(ctx context.Context, cfg Config, listener net.Listener, admin AdminConfig, adminListener net.Listener) error {
+func ServeMetrics(ctx context.Context, cfg Config, listener net.Listener, metrics MetricsConfig, metricsListener net.Listener) error {
 	cfg.applyDefaults()
 	if err := cfg.validate(false); err != nil {
 		return fmt.Errorf("http server: %w", err)
 	}
-	adminCfg := admin.toConfig(cfg.Logger)
-	// adminCfg.ShutdownTimeout and adminCfg.DrainDelay get defaulted here
+	metricsCfg := metrics.toConfig(cfg.Logger)
+	// metricsCfg.ShutdownTimeout and metricsCfg.DrainDelay get defaulted here
 	// along with every other field, but are never read below: both
 	// shutdownServer calls past this point use cfg.ShutdownTimeout and
 	// cfg.DrainDelay, the primary Config's own, for both listeners.
-	adminCfg.applyDefaults()
-	if err := adminCfg.validate(false); err != nil {
-		return fmt.Errorf("http server: admin: %w", err)
+	metricsCfg.applyDefaults()
+	if err := metricsCfg.validate(false); err != nil {
+		return fmt.Errorf("http server: metrics: %w", err)
 	}
 
 	srv := buildServer(ctx, cfg)
-	adminSrv := buildServer(ctx, adminCfg)
+	metricsSrv := buildServer(ctx, metricsCfg)
 
 	serveErr := runServer(cfg.Logger, srv, listener)
-	adminServeErr := runServer(adminCfg.Logger, adminSrv, adminListener)
+	metricsServeErr := runServer(metricsCfg.Logger, metricsSrv, metricsListener)
 
-	if err := raceServers(ctx.Done(), srv, adminSrv, serveErr, adminServeErr); err != nil {
+	if err := raceServers(ctx.Done(), srv, metricsSrv, serveErr, metricsServeErr); err != nil {
 		return err
 	}
 
@@ -341,7 +341,7 @@ func ServeAdmin(ctx context.Context, cfg Config, listener net.Listener, admin Ad
 		cfg.BeforeShutdown()
 	}
 	cfg.Logger.Info("shutting down", "drain_delay", cfg.DrainDelay.String())
-	if err := raceServers(afterDelay(cfg.DrainDelay), srv, adminSrv, serveErr, adminServeErr); err != nil {
+	if err := raceServers(afterDelay(cfg.DrainDelay), srv, metricsSrv, serveErr, metricsServeErr); err != nil {
 		return err
 	}
 
@@ -355,8 +355,8 @@ func ServeAdmin(ctx context.Context, cfg Config, listener net.Listener, admin Ad
 		results <- shutdownResult{"primary", err}
 	}()
 	go func() {
-		err := shutdownServer(ctx, adminCfg.Logger, cfg.ShutdownTimeout, adminListener.Addr().String(), adminSrv, adminServeErr)
-		results <- shutdownResult{"admin", err}
+		err := shutdownServer(ctx, metricsCfg.Logger, cfg.ShutdownTimeout, metricsListener.Addr().String(), metricsSrv, metricsServeErr)
+		results <- shutdownResult{"metrics", err}
 	}()
 
 	var errs []error
@@ -374,15 +374,15 @@ func ServeAdmin(ctx context.Context, cfg Config, listener net.Listener, admin Ad
 // immediately and waits for its Serve goroutine to actually return, instead
 // of leaving it running, or leaving it to be waited on forever, because its
 // sibling died first. It returns nil when signal fired first.
-func raceServers(signal <-chan struct{}, primary, admin *http.Server, primaryErr, adminErr <-chan error) error {
+func raceServers(signal <-chan struct{}, primary, metrics *http.Server, primaryErr, metricsErr <-chan error) error {
 	select {
 	case <-signal:
 		return nil
 	case err := <-primaryErr:
-		_ = admin.Close()
-		drain(adminErr) // err below is already the real failure
+		_ = metrics.Close()
+		drain(metricsErr) // err below is already the real failure
 		return err
-	case err := <-adminErr:
+	case err := <-metricsErr:
 		_ = primary.Close()
 		drain(primaryErr) // err below is already the real failure
 		return err
@@ -406,7 +406,7 @@ func afterDelay(d time.Duration) <-chan struct{} {
 	return done
 }
 
-// buildServer constructs the *http.Server Serve and ServeAdmin both run,
+// buildServer constructs the *http.Server Serve and ServeMetrics both run,
 // from a cfg that has already had its defaults applied. ctx is the caller's
 // own context, used unmodified as the base for every request so a request
 // in flight is not cancelled the instant shutdown starts: Shutdown cancels
@@ -446,7 +446,7 @@ func runServer(logger *slog.Logger, srv *http.Server, listener net.Listener) <-c
 // shutdownServer stops accepting new connections on srv and lets requests
 // already in flight finish within timeout, derived from ctx so the shutdown
 // call itself is not cancelled the instant ctx is. addr names the listener
-// in the log lines below, which matters once ServeAdmin logs two of them.
+// in the log lines below, which matters once ServeMetrics logs two of them.
 func shutdownServer(ctx context.Context, logger *slog.Logger, timeout time.Duration, addr string, srv *http.Server, serveErr <-chan error) error {
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()

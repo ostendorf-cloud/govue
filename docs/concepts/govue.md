@@ -298,21 +298,21 @@ The design of the library and the reasoning behind it.
   Nothing on that second port is published anywhere, so nothing on it needs a credential. A
   bearer token or mTLS on the metrics path is defence in depth on top of a port that already is
   not routed, not a substitute for routing it correctly in the first place.
-- `httpserver.RunAdmin` and `httpserver.ServeAdmin` give an application that shape with one call
+- `httpserver.RunMetrics` and `httpserver.ServeMetrics` give an application that shape with one call
   instead of a second, hand-rolled `Run` in its own goroutine: one cancelled context stops both
   listeners, a failure on either surfaces rather than one silently dying next to a goroutine that
-  leaked, and shutdown is coordinated once rather than twice. `AdminConfig` carries no
+  leaked, and shutdown is coordinated once rather than twice. `MetricsConfig` carries no
   `ShutdownTimeout`, `DrainDelay` or `BeforeShutdown` of its own on purpose: those three are read
   from the primary `Config` alone, so the two listeners cannot end up draining on two different
   schedules just because an application set one of them on only one side.
 - This is additive, not a change to `Run` or `Config`: every exported name at this module's root
   is a contract, and a changed signature breaks both of this library's current consumers. An
   application that does not want a second listener keeps calling `Run` exactly as before, and
-  `RunAdmin` itself falls back to calling `Run` unchanged whenever `AdminConfig.Addr` is left
-  empty. Adopting the admin listener is something an application opts into, never something it
+  `RunMetrics` itself falls back to calling `Run` unchanged whenever `MetricsConfig.Addr` is left
+  empty. Adopting the metrics port is something an application opts into, never something it
   has to opt out of.
-- The admin listener's middleware is deliberately short, and deliberately not the outer chain
-  with entries removed. `example/`'s `(*app).adminHandler` keeps `Recover` and `RequestID`,
+- The metrics port's middleware is deliberately short, and deliberately not the outer chain
+  with entries removed. `example/`'s `(*app).metricsPortHandler` keeps `Recover` and `RequestID`,
   because a panic on this listener is still worth catching and still worth a correlatable log
   line, and drops everything else: the security headers and CORS have nothing to protect, since
   neither a probe nor a scraper is a browser; the CSRF protector has nothing to check, since
@@ -322,10 +322,10 @@ The design of the library and the reasoning behind it.
   instrumentation middleware is absent too, deliberately rather than by omission: a scrape
   endpoint counting its own hits would feed Prometheus a metric about scraping Prometheus, and a
   probe gains nothing from being counted either. None of this needed a change to any existing
-  middleware: the admin handler simply never passes through `middleware.AccessLog`,
+  middleware: the metrics handler simply never passes through `middleware.AccessLog`,
   `middleware.RateLimit` or the metrics instrumentation middleware at all, the same way a package
   that never imports another cannot be coupled to it.
-- The liveness and readiness probes moved to the admin listener too, in `example/` and in the
+- The liveness and readiness probes moved to the metrics port too, in `example/` and in the
   recommendation here, on the same reasoning: a kubelet reaches the pod directly, so `/healthz`
   and `/readyz` need no public route either. This is a wiring decision, not a library one. The
   `health` package already takes any `*http.ServeMux` in `Handle`, so nothing in the package
@@ -337,7 +337,7 @@ The design of the library and the reasoning behind it.
 
 - The trigger is business metrics from every app, such as secrets created or QR codes created,
   for the Grafana dashboards. Without a shared shape each app picks its own names and labels, and
-  every dashboard needs per app guesswork. The admin listener already serves `/metrics` and the
+  every dashboard needs per app guesswork. The metrics port already serves `/metrics` and the
   Ingress never routes it, so what is missing is how an app records a metric, not where it is
   served.
 - Names are snake case. A counter reads `<app>_<noun>_<verb>_total`, with the repository name as
@@ -383,8 +383,8 @@ The design of the library and the reasoning behind it.
 - Per app business metrics are not part of this library. Each app records its own through these
   helpers, after the release, with one issue per app.
 - An app that builds its own registry in `main` passes it to `metrics.Handler`. A site on
-  `frontend.New` does not build one: `Server.Registry()` returns the registry behind the admin
-  `/metrics`, and the site registers its metrics into it, see "Frontend server". `metrics.Registry`
+  `frontend.New` does not build one: `Server.Registry()` returns the registry behind the metrics
+  port's `/metrics`, and the site registers its metrics into it, see "Frontend server". `metrics.Registry`
   is an alias of the type `NewRegistry` returns, so naming it needs no `client_golang` import.
 
 ### Sessions keep their state in a store
@@ -2790,7 +2790,7 @@ try {
   return s.Run(ctx, ":8080", ":8081")
   ```
 
-  `Handler` and `AdminHandler` are there for a site that runs the listeners itself and for tests.
+  `Handler` and `MetricsHandler` are there for a site that runs the listeners itself and for tests.
 - The build is Vite's `dist` with the output of `govue-prerender --out-dir` written into it.
   `New` reads all of it into memory at startup. Every path that answers 200 is a key of a table
   built then, so no request path is ever joined to a file name and no directory is ever listed.
@@ -2933,20 +2933,20 @@ try {
   `net/http` writes itself, with none of the headers above. `/api/` answers 404 from the
   frontend, which is right only when the Ingress sends it to the API image first, or in
   development when `Config.DevAPIProxy` forwards it, see below.
-- Health and readiness live on the admin listener with the metrics, behind `Recover` and
+- Health and readiness live on the metrics port with the metrics, behind `Recover` and
   `RequestID` only, as in "A second listener for what the Ingress must never route". The public
   chain is the outer chain of `example/`: `Recover`, `RequestID`, the security headers, the
   metrics middleware and the access log with `Config.ClientIP`. The path check sits between the
   access log and the mux and passes the request on unchanged, so `r.Pattern` still reaches both.
   `Config.RateLimit` wraps every route when set. `Run` drains readiness before the drain delay
-  and refuses an empty admin address.
+  and refuses an empty metrics address.
 - Splitting the images:
   - The frontend image holds the static build and a small Go binary that embeds it and calls
     `frontend.New` and `Run`. No Node process and no nginx run in it.
   - The API image holds the second binary of the same site: the API routes, sessions, the
     contact form and whatever the site has, built from `example/` as before but with no page
     handler.
-  - Both run with an admin listener. The Service of each exposes both ports, the Ingress routes
+  - Both run with a metrics port. The Service of each exposes both ports, the Ingress routes
     the public port only.
 - Same origin, the default. One host, the Ingress routes by path:
 
@@ -3002,8 +3002,8 @@ try {
   `analytics_views_dropped_total` itself, read from `Stats().Dropped` through
   `metrics.NewCounterFunc`, when the client counts. The site passes no `OnDrop`, and the name is
   the one `example/` uses on the one server.
-- Site metrics. `Server.Registry()` returns the registry that the admin `GET /metrics` serves and
-  the public chain records into, in both modes of `New`:
+- Site metrics. `Server.Registry()` returns the registry that the metrics port's `GET /metrics`
+  serves and the public chain records into, in both modes of `New`:
   - A site registers its own metrics into it with `metrics.NewCounter`, `NewCounterVec`,
     `NewGaugeVec` and `NewHistogramVec`, under the scheme of "Application metrics". A counter
     appears on the next scrape, at zero before its first event. The site imports no
@@ -3018,7 +3018,7 @@ try {
   - Without a call the scrape is what it was: the request metrics, the runtime collectors and,
     with `Config.Analytics`, the drop counter.
   - Per site business metrics stay in the site's repository. Composing two registries on one
-    admin handler is not offered.
+    metrics handler is not offered.
 - Shutdown. `Run` closes the client once both listeners stopped, within
   `frontend.AnalyticsCloseTimeout` (five seconds), so the queued views are sent, and joins its
   error to the server's, on every way out, a listen that fails included. A test runs `Run` with
@@ -3092,8 +3092,8 @@ try {
 
   - A field on `Config` and not a second constructor: the security headers, the path rules, the
     assets, `PublicFiles`, `ServeSourceMaps`, the client IP, the rate limit, the access log, the
-    metrics, the admin listener and `DevAPIProxy` are the same in both modes, and so are `Run`,
-    `Handler`, `AdminHandler`, `Health` and `Close`.
+    metrics, the metrics port and `DevAPIProxy` are the same in both modes, and so are `Run`,
+    `Handler`, `MetricsHandler`, `Health` and `Close`.
   - What is served, and with which cache header:
 
     | Path | Source | `Cache-Control` | ETag |

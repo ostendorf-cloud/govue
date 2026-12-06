@@ -326,7 +326,7 @@ func TestAppLegalRedirectsCarryThePatternInLogAndMetrics(t *testing.T) {
 	if strings.Contains(logs.String(), "abc-4711-secret") {
 		t.Errorf("the log holds the query:\n%s", logs.String())
 	}
-	scrape := body(t, do(t, s.AdminHandler(), http.MethodGet, "/metrics", nil))
+	scrape := body(t, do(t, s.MetricsHandler(), http.MethodGet, "/metrics", nil))
 	if !strings.Contains(scrape, `route="GET /impressum"`) || strings.Contains(scrape, "abc-4711-secret") {
 		t.Errorf("the metrics do not count the redirect by its pattern:\n%s", scrape)
 	}
@@ -546,7 +546,7 @@ func TestAppLandingCarriesThePatternInLogAndMetrics(t *testing.T) {
 	if strings.Contains(logs.String(), "abc-4711-secret") {
 		t.Errorf("the log holds the query:\n%s", logs.String())
 	}
-	scrape := body(t, do(t, s.AdminHandler(), http.MethodGet, "/metrics", nil))
+	scrape := body(t, do(t, s.MetricsHandler(), http.MethodGet, "/metrics", nil))
 	if !strings.Contains(scrape, `route="GET /en/imprint"`) || strings.Contains(scrape, "abc-4711-secret") {
 		t.Errorf("the metrics do not count the redirect by its pattern:\n%s", scrape)
 	}
