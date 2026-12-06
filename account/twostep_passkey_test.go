@@ -276,6 +276,30 @@ func TestHandlers_FinishPendingLogin(t *testing.T) {
 		ts.wantCleared(w)
 	})
 
+	t.Run("a password changed between hold and finish", func(t *testing.T) {
+		t.Parallel()
+		ts := newTSFixture(t, tsOptions{})
+		ref, _ := ts.hold(ts.passwordStep())
+
+		rec, err := ts.store.FindByLogin(t.Context(), hLogin)
+		if err != nil {
+			t.Fatalf("find: %v", err)
+		}
+		if err := ts.store.SetPasswordHash(t.Context(), rec.ID, rec.PasswordHash, account.FakeHashOf(hNewPassword, 64*1024, 3, 4)); err != nil {
+			t.Fatalf("SetPasswordHash: %v", err)
+		}
+
+		calls := 0
+		w, r := ts.external("")
+		if _, err := ts.handlers.FinishPendingLogin(w, r, ref, verifyAs(true, nil, &calls, nil)); !errors.Is(err, account.ErrInvalidCredentials) {
+			t.Fatalf("err = %v, want ErrInvalidCredentials", err)
+		}
+		if calls != 0 {
+			t.Fatal("verify ran after the password changed")
+		}
+		ts.wantCleared(w)
+	})
+
 	t.Run("a malformed ref", func(t *testing.T) {
 		t.Parallel()
 		ts := newTSFixture(t, tsOptions{})
