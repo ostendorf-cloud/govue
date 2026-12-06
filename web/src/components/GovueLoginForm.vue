@@ -12,6 +12,7 @@ import { localizeError, requiredErrors } from './accountForm'
 import GovueButton from './GovueButton.vue'
 import GovueField from './GovueField.vue'
 import GovueInput from './GovueInput.vue'
+import GovueLoginSteps from './GovueLoginSteps.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -23,16 +24,42 @@ const props = withDefaults(
      * 403 and the form shows a refused request.
      */
     client: ApiClient
-    /** The login route, relative to the client's base URL. */
+    /**
+     * The login route, relative to the client's base URL. With `steps="two"`
+     * it is the prefix of the three step routes: `<path>/password`,
+     * `<path>/totp` and `<path>/recovery`.
+     */
     path?: string
+    /**
+     * `one` is the login with the password and the code in one request.
+     * `two` is the password, then the second step the server offers: the
+     * authenticator code, a passkey or a recovery code. It needs the cookie
+     * client: a bearer client gets no form.
+     */
+    steps?: 'one' | 'two'
+    /** The passkey route prefix of the second step, `steps="two"` only. */
+    passkeyPath?: string
+    /**
+     * Offers the recovery code as a second step, `steps="two"` only. The
+     * server answers 404 when it holds no recovery store, so the site sets
+     * this to what it mounted.
+     */
+    recovery?: boolean
     disabled?: boolean
   }>(),
-  { path: '/account/login', disabled: false },
+  {
+    path: '/account/login',
+    steps: 'one',
+    passkeyPath: undefined,
+    recovery: false,
+    disabled: false,
+  },
 )
 
 const emit = defineEmits<{
   /** The login went through. The answer is whatever the server sent, a token
-   *  for a native app included once the server has one. */
+   *  for a native app included once the server has one. With `steps="two"` a
+   *  recovery code login carries `recovery_codes_left`. */
   success: [result: LoginResult]
 }>()
 
@@ -65,7 +92,17 @@ const locked = computed(() => props.disabled || submitting.value)
 </script>
 
 <template>
+  <GovueLoginSteps
+    v-if="steps === 'two'"
+    :client="client"
+    :path="path"
+    :passkey-path="passkeyPath"
+    :recovery="recovery"
+    :disabled="disabled"
+    @success="emit('success', $event)"
+  />
   <form
+    v-else
     class="flex flex-col gap-4"
     novalidate
     :aria-label="t('govue.account.login.title')"

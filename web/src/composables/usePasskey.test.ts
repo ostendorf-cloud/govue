@@ -250,6 +250,27 @@ describe('login', () => {
     })
   })
 
+  it('runs the second step against the second factor routes with an empty begin', async () => {
+    const { passkey, fetchMock } = setup({
+      ...happy,
+      'POST /account/passkeys/second-factor/begin': () =>
+        answer(200, { public_key: { challenge: CHALLENGE } }),
+      'POST /account/passkeys/second-factor/finish': () =>
+        answer(200, { login: 'person@example.com' }),
+    })
+
+    const result = await passkey.secondStep()
+
+    expect(result).toEqual({ login: 'person@example.com' })
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/account/passkeys/second-factor/begin',
+      '/api/v1/account/passkeys/second-factor/finish',
+    ])
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({})
+    const getArgs = stubs.get.mock.calls[0][0] as Record<string, unknown>
+    expect(getArgs).not.toHaveProperty('mediation')
+  })
+
   it('asks for conditional mediation on request and leaves the status alone', async () => {
     const { passkey } = setup(happy)
 

@@ -64,6 +64,7 @@ const de: MessageTree = {
     passkey: {
       login: { label: 'Mit Passkey anmelden' },
       enrol: { label: 'Passkey hinzufügen' },
+      second: { label: 'Passkey verwenden' },
       busy: 'Warte auf deinen Passkey',
       cancelled: 'Die Passkey-Abfrage wurde geschlossen. Es hat sich nichts geändert.',
       error: {
@@ -113,6 +114,8 @@ const de: MessageTree = {
         password: 'Passwort',
         code: 'Code aus deiner Authenticator-App',
         codeHint: 'Sechs Ziffern. Ein Code gilt nur einmal.',
+        recoveryCode: 'Wiederherstellungscode',
+        recoveryCodeHint: 'Einer der Codes, die du gespeichert hast. Ein Code gilt nur einmal.',
         passwordHint: 'Mindestens {min} Zeichen.',
         currentPassword: 'Aktuelles Passwort',
         newPassword: 'Neues Passwort',
@@ -207,6 +210,30 @@ const de: MessageTree = {
       login: {
         title: 'Anmelden',
         submit: 'Anmelden',
+        continue: 'Weiter',
+        secondTitle: 'Zweiter Schritt',
+        secondIntro: 'Das Passwort ist korrekt. Ein weiterer Schritt schließt die Anmeldung ab.',
+        secondRefused:
+          'Der Code oder der Passkey ist nicht korrekt, oder die Anmeldung ist abgelaufen. Bei weiteren Fehlschlägen hilft ein Neustart.',
+        recoveryTitle: 'Mit Wiederherstellungscode anmelden',
+        recoveryUse: 'Wiederherstellungscode verwenden',
+        totpUse: 'Authenticator-App verwenden',
+        restart: 'Neu beginnen',
+        noSecondFactor:
+          'Dieses Konto hat keinen zweiten Schritt eingerichtet, daher reicht das Passwort allein nicht zur Anmeldung. Zuerst muss einer eingerichtet werden.',
+      },
+      recovery: {
+        title: 'Wiederherstellungscodes',
+        intro:
+          'Mit Wiederherstellungscodes meldest du dich an, wenn du deine Authenticator-App und alle Passkeys verloren hast. Ein neuer Satz ersetzt alle früheren Codes.',
+        left: 'Verbleibende Codes: {n}',
+        submit: 'Neue Codes erstellen',
+        shownIntro:
+          'Speichere diese Codes jetzt, zum Beispiel in einem Passwortmanager. Sie werden nur einmal angezeigt, und jeder gilt nur einmal.',
+        listLabel: 'Wiederherstellungscodes',
+        saved: 'Ich habe die Codes gespeichert',
+        hidden: 'Die Codes sind ausgeblendet. Erst ein neuer Satz zeigt wieder Codes an.',
+        unavailable: 'Wiederherstellungscodes sind hier nicht verfügbar.',
       },
       signup: {
         title: 'Konto erstellen',

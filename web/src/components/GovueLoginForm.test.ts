@@ -34,6 +34,64 @@ async function fill(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/^Code from/), '123456')
 }
 
+describe('GovueLoginForm one step markup', () => {
+  it('is pinned, with and without the steps prop', () => {
+    const client = createClient({ fetch: vi.fn() })
+    const plain = render(GovueLoginForm, { props: { client } })
+    const html = plain.container.innerHTML
+    plain.unmount()
+    const explicit = render(GovueLoginForm, { props: { client, steps: 'one' } })
+
+    expect(explicit.container.innerHTML).toBe(html)
+    expect(html.replace(/></g, '>\n<')).toMatchInlineSnapshot(`
+      "<form class="flex flex-col gap-4" novalidate="" aria-label="Log in">
+      <div class="flex flex-col gap-1.5">
+      <label for="v-0" class="text-sm font-medium text-text">Login <!-- Spelled out: an asterisk alone is a convention not everybody knows,
+                 and a screen reader reads it as "star". -->
+      <span class="font-normal text-text-muted">(required)</span>
+      </label>
+      <input id="v-0" type="text" class="w-full min-h-11 rounded-md border bg-surface px-3 text-base text-text transition-colors placeholder:text-text-faint border-border-strong hover:border-accent" required="" autocomplete="username">
+      <!--v-if-->
+      <!-- role="alert" announces the error the moment it appears, and it names
+               the field, so hearing it out of context still says what to fix. -->
+      <!--v-if-->
+      </div>
+      <div class="flex flex-col gap-1.5">
+      <label for="v-1" class="text-sm font-medium text-text">Password <!-- Spelled out: an asterisk alone is a convention not everybody knows,
+                 and a screen reader reads it as "star". -->
+      <span class="font-normal text-text-muted">(required)</span>
+      </label>
+      <input id="v-1" type="password" class="w-full min-h-11 rounded-md border bg-surface px-3 text-base text-text transition-colors placeholder:text-text-faint border-border-strong hover:border-accent" required="" autocomplete="current-password">
+      <!--v-if-->
+      <!-- role="alert" announces the error the moment it appears, and it names
+               the field, so hearing it out of context still says what to fix. -->
+      <!--v-if-->
+      </div>
+      <div class="flex flex-col gap-1.5">
+      <label for="v-2" class="text-sm font-medium text-text">Code from your authenticator app <!-- Spelled out: an asterisk alone is a convention not everybody knows,
+                 and a screen reader reads it as "star". -->
+      <span class="font-normal text-text-muted">(required)</span>
+      </label>
+      <input id="v-2" type="text" class="w-full min-h-11 rounded-md border bg-surface px-3 text-base text-text transition-colors placeholder:text-text-faint border-border-strong hover:border-accent" required="" autocomplete="one-time-code" inputmode="numeric" aria-describedby="v-2-hint">
+      <p id="v-2-hint" class="text-sm text-text-muted">Six digits. A code works once.</p>
+      <!-- role="alert" announces the error the moment it appears, and it names
+               the field, so hearing it out of context still says what to fix. -->
+      <!--v-if-->
+      </div>
+      <!-- A failure that is not about one field. It is announced when it
+               appears, and the request id is there for a bug report. -->
+      <!--v-if-->
+      <button type="submit" class="inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 text-base font-medium transition-colors bg-accent-strong text-accent-on hover:bg-accent-strong-hover w-full">
+      <!-- The spinner keeps its own box, so the label does not shift when it
+               appears. prefers-reduced-motion in base.css stops it turning and
+               leaves it as a plain marker. -->
+      <!--v-if-->
+      <!--v-if-->Log in</button>
+      </form>"
+    `)
+  })
+})
+
 describe('GovueLoginForm', () => {
   it('names the form and labels every field', () => {
     setup(() => answer(200, { login: 'x' }))

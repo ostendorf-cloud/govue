@@ -153,6 +153,14 @@ export interface PasskeyState {
    * when the person dismissed the prompt. Rejects with a PasskeyError.
    */
   login: (options?: PasskeyLoginOptions) => Promise<LoginResult | undefined>
+  /**
+   * Finishes a pending login of the two step login with a passkey, after the
+   * password step. The pending login is in a cookie the server set, so the
+   * client sends credentials. Resolves with the login answer, or with
+   * undefined when the person dismissed the prompt, which costs no attempt.
+   * Rejects with a PasskeyError. It is a modal ceremony like `login`.
+   */
+  secondStep: () => Promise<LoginResult | undefined>
   list: () => Promise<Passkey[]>
   remove: (id: string) => Promise<void>
   /** Back to idle with no error. */
@@ -211,7 +219,8 @@ export function isBearerClient(client: ApiClient): boolean {
  * login with a prompt. `waiting` is a conditional login that waits for the
  * autofill UI, and it yields to every modal ceremony.
  */
-let modal: { owner: object; kind: 'enrol' | 'login'; promise: Promise<unknown> } | undefined
+let modal:
+  { owner: object; kind: 'enrol' | 'login' | 'second'; promise: Promise<unknown> } | undefined
 let waiting: AbortController | undefined
 
 export function usePasskey(options: PasskeyOptions): PasskeyState {
@@ -256,7 +265,10 @@ export function usePasskey(options: PasskeyOptions): PasskeyState {
     }
   }
 
-  function exclusive<T>(kind: 'enrol' | 'login', work: () => Promise<T>): Promise<T | undefined> {
+  function exclusive<T>(
+    kind: 'enrol' | 'login' | 'second',
+    work: () => Promise<T>,
+  ): Promise<T | undefined> {
     if (modal) {
       if (modal.owner === owner && modal.kind === kind) {
         return modal.promise as Promise<T | undefined>
@@ -317,7 +329,13 @@ export function usePasskey(options: PasskeyOptions): PasskeyState {
     return answer.passkey
   }
 
-  async function loginCeremony(loginOptions: PasskeyLoginOptions): Promise<LoginResult> {
+  // The passkey login and the passkey second step are one ceremony over two
+  // route pairs: login/begin and login/finish, second-factor/begin and
+  // second-factor/finish. Only the second step has a pending login behind it.
+  async function loginCeremony(
+    loginOptions: PasskeyLoginOptions,
+    route: 'login' | 'second-factor' = 'login',
+  ): Promise<LoginResult> {
     requireSupported()
     if (loginOptions.conditional) {
       const available = (
@@ -329,7 +347,7 @@ export function usePasskey(options: PasskeyOptions): PasskeyState {
     }
     const begun = await request<Begin<PublicKeyCredentialRequestOptionsJSON>>(
       'post',
-      '/login/begin',
+      `/${route}/begin`,
       {},
       true,
       loginOptions.signal,
@@ -349,7 +367,7 @@ export function usePasskey(options: PasskeyOptions): PasskeyState {
     )
     const answer = await request<LoginResult>(
       'post',
-      '/login/finish',
+      `/${route}/finish`,
       { credential: credentialJson(credential) },
       true,
     )
@@ -396,6 +414,10 @@ export function usePasskey(options: PasskeyOptions): PasskeyState {
     return exclusive('login', () => loginCeremony(loginOptions))
   }
 
+  function secondStep(): Promise<LoginResult | undefined> {
+    return exclusive('second', () => loginCeremony({}, 'second-factor'))
+  }
+
   async function list(): Promise<Passkey[]> {
     const answer = await request<{ passkeys?: Passkey[] }>('get', '', undefined, false)
     return Array.isArray(answer?.passkeys) ? answer.passkeys : []
@@ -412,7 +434,7 @@ export function usePasskey(options: PasskeyOptions): PasskeyState {
     }
   }
 
-  return { supported, status, busy, error, enrol, login, list, remove, reset }
+  return { supported, status, busy, error, enrol, login, secondStep, list, remove, reset }
 }
 
 function requirePublicKey<T>(begun: Begin<T> | undefined): T {

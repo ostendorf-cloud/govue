@@ -66,6 +66,7 @@ const en: MessageTree = {
     passkey: {
       login: { label: 'Log in with a passkey' },
       enrol: { label: 'Add a passkey' },
+      second: { label: 'Use a passkey' },
       busy: 'Waiting for your passkey',
       cancelled: 'The passkey prompt was closed. Nothing changed.',
       error: {
@@ -112,6 +113,8 @@ const en: MessageTree = {
         password: 'Password',
         code: 'Code from your authenticator app',
         codeHint: 'Six digits. A code works once.',
+        recoveryCode: 'Recovery code',
+        recoveryCodeHint: 'One of the codes you saved. A code works once.',
         passwordHint: 'At least {min} characters.',
         currentPassword: 'Current password',
         newPassword: 'New password',
@@ -202,6 +205,30 @@ const en: MessageTree = {
       login: {
         title: 'Log in',
         submit: 'Log in',
+        continue: 'Continue',
+        secondTitle: 'Second step',
+        secondIntro: 'Your password is correct. One more step finishes the login.',
+        secondRefused:
+          'The code or the passkey is not correct, or the login has timed out. Start over if it keeps failing.',
+        recoveryTitle: 'Log in with a recovery code',
+        recoveryUse: 'Use a recovery code',
+        totpUse: 'Use the authenticator app',
+        restart: 'Start over',
+        noSecondFactor:
+          'This account has no second step set up, so the password alone cannot log in. Set one up first.',
+      },
+      recovery: {
+        title: 'Recovery codes',
+        intro:
+          'Recovery codes let you log in when you have lost your authenticator app and every passkey. A new set replaces all earlier codes.',
+        left: 'Codes left: {n}',
+        submit: 'Create new codes',
+        shownIntro:
+          'Save these codes now, for example in a password manager. They are shown only once, and each one works once.',
+        listLabel: 'Recovery codes',
+        saved: 'I have saved the codes',
+        hidden: 'The codes are hidden. Only a new set shows codes again.',
+        unavailable: 'Recovery codes are not available here.',
       },
       signup: {
         title: 'Create an account',
