@@ -184,20 +184,39 @@ type HandlerConfig struct {
 	KnownDevices *KnownDevices
 
 	// AccountLimiter limits the wrong current passwords of the password
-	// change per account, under the key [WrongPasswordKey]. A stolen session
-	// sits behind one client address, so the per client limit alone does not
-	// stop it from guessing the password. The handler peeks the key before it
-	// derives, answers 429 with Retry-After for an account over its budget,
-	// and takes one token only after a wrong password. A right password
-	// spends nothing. Share the one limiter with every other route that checks
-	// the same password, so they share one budget. Nil means no per account
-	// limit, which is the behaviour without this field.
+	// change and of [Handlers.ReplaceRecoveryCodes] per account, under the key
+	// [WrongPasswordKey]. A stolen session sits behind one client address, so
+	// the per client limit alone does not stop it from guessing the password.
+	// The handler peeks the key before it derives, answers 429 with
+	// Retry-After for an account over its budget, and takes one token only
+	// after a wrong password. A right password spends nothing. Share the one
+	// limiter with every other route that checks the same password, so they
+	// share one budget.
+	//
+	// The same limiter counts the wrong codes of the TOTP and the recovery
+	// second step under [SecondFactorKey], one budget for both, peeked before
+	// the code is checked and taken only after a wrong one.
+	//
+	// Nil means no per account limit, which is the behaviour without this
+	// field.
 	AccountLimiter *ratelimit.Limiter
+
+	// AllowPlainHTTP drops the Secure attribute and the __Host- prefix of the
+	// pending login cookie, [PlainPendingCookieName] in place of
+	// [PendingCookieName], for development on a loopback address. Never set
+	// it in production.
+	AllowPlainHTTP bool
 }
 
 // Handlers are the HTTP handlers of local accounts: signup, TOTP
 // confirmation, login, password change and logout, as JSON over POST. Build
 // it once at startup and mount the handlers. It is safe for concurrent use.
+//
+// Next to the one shot [Handlers.Login] stands the two step login:
+// [Handlers.LoginPassword], then [Handlers.LoginTOTP] or
+// [Handlers.LoginRecovery], with the pending login in a cookie between them,
+// and [Handlers.ReplaceRecoveryCodes] behind a session. The two step login is
+// for the cookie client only.
 //
 // Each handler refuses a method other than POST, a request that
 // net/http.CrossOriginProtection refuses, and a body that is not one JSON
@@ -233,6 +252,11 @@ type Handlers struct {
 	ceiling      func(r *http.Request, login string) error
 	devices      *KnownDevices
 	limiter      *ratelimit.Limiter
+
+	// pendingName and pendingSecure are the name and the Secure attribute
+	// of the pending login cookie.
+	pendingName   string
+	pendingSecure bool
 }
 
 // NewHandlers validates cfg and returns the handlers. Like the other
@@ -278,17 +302,24 @@ func NewHandlers(cfg HandlerConfig) (*Handlers, error) {
 		limit = DefaultMaxBodyBytes
 	}
 
+	pendingName := PendingCookieName
+	if cfg.AllowPlainHTTP {
+		pendingName = PlainPendingCookieName
+	}
+
 	return &Handlers{
-		service:      cfg.Service,
-		start:        cfg.StartSession,
-		end:          cfg.EndSession,
-		current:      cfg.CurrentIdentity,
-		allowSignup:  cfg.AllowSignup,
-		cross:        cross,
-		maxBodyBytes: limit,
-		ceiling:      cfg.Ceiling,
-		devices:      cfg.KnownDevices,
-		limiter:      cfg.AccountLimiter,
+		service:       cfg.Service,
+		start:         cfg.StartSession,
+		end:           cfg.EndSession,
+		current:       cfg.CurrentIdentity,
+		allowSignup:   cfg.AllowSignup,
+		cross:         cross,
+		maxBodyBytes:  limit,
+		ceiling:       cfg.Ceiling,
+		devices:       cfg.KnownDevices,
+		limiter:       cfg.AccountLimiter,
+		pendingName:   pendingName,
+		pendingSecure: !cfg.AllowPlainHTTP,
 	}, nil
 }
 
@@ -604,6 +635,16 @@ func (h *Handlers) decode(r *http.Request, into any) error {
 
 // startAndAnswer starts the session of a verified identity and answers.
 func (h *Handlers) startAndAnswer(w http.ResponseWriter, r *http.Request, id Identity) error {
+	if err := h.startSession(w, r, id); err != nil {
+		return err
+	}
+
+	return api.Write(w, http.StatusOK, LoginResult{Login: id.Login})
+}
+
+// startSession starts the session of a verified identity and remembers the
+// device, when the feature is on.
+func (h *Handlers) startSession(w http.ResponseWriter, r *http.Request, id Identity) error {
 	if err := h.start(r.Context(), w, r, id); err != nil {
 		return api.Internal(fmt.Errorf("account: start session: %w", err))
 	}
@@ -611,7 +652,7 @@ func (h *Handlers) startAndAnswer(w http.ResponseWriter, r *http.Request, id Ide
 		h.rememberDevice(w, r, id)
 	}
 
-	return api.Write(w, http.StatusOK, LoginResult{Login: id.Login})
+	return nil
 }
 
 // credentialsError maps what Login and ConfirmTOTP return. Every refusal is

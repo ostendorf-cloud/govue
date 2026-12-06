@@ -107,6 +107,15 @@ type hFixture struct {
 func newHFixture(t *testing.T, adjust func(*account.HandlerConfig)) *hFixture {
 	t.Helper()
 
+	return newHFixtureWith(t, nil, adjust)
+}
+
+// newHFixtureWith builds a handler fixture whose service config is adjusted
+// by service and whose handler config by adjust. The clock of the fixture is
+// set before service runs, so it may build a store on it.
+func newHFixtureWith(t *testing.T, service func(*hFixture, *account.ServiceConfig), adjust func(*account.HandlerConfig)) *hFixture {
+	t.Helper()
+
 	f := &hFixture{
 		t:     t,
 		store: &flakyStore{MemoryStore: accounttest.NewMemoryStore(accounttest.MemoryConfig{})},
@@ -125,7 +134,7 @@ func newHFixture(t *testing.T, adjust func(*account.HandlerConfig)) *hFixture {
 		return account.FakeDerive(password, salt, iterations, memoryKiB, threads, keyLen)
 	})
 
-	svc, err := account.NewService(account.ServiceConfig{
+	svcCfg := account.ServiceConfig{
 		Store:  f.store,
 		Hasher: hasher,
 		Issuer: "Example",
@@ -138,7 +147,12 @@ func newHFixture(t *testing.T, adjust func(*account.HandlerConfig)) *hFixture {
 		},
 		Logger: f.logger,
 		Now:    f.now,
-	})
+	}
+	if service != nil {
+		service(f, &svcCfg)
+	}
+
+	svc, err := account.NewService(svcCfg)
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
@@ -1163,7 +1177,19 @@ func allHandlers() []handlerCase {
 			return asJSON(t, map[string]string{"current_password": hPassword, "new_password": hNewPassword})
 		}},
 		{"logout", (*account.Handlers).Logout, func(*testing.T) string { return "" }},
+		{"login password", (*account.Handlers).LoginPassword, func(t *testing.T) string {
+			return asJSON(t, map[string]string{"login": hLogin, "password": hPassword})
+		}},
+		{"login totp", (*account.Handlers).LoginTOTP, codeBody},
+		{"login recovery", (*account.Handlers).LoginRecovery, codeBody},
+		{"replace recovery codes", (*account.Handlers).ReplaceRecoveryCodes, func(t *testing.T) string {
+			return asJSON(t, map[string]string{"password": hPassword})
+		}},
 	}
+}
+
+func codeBody(t *testing.T) string {
+	return asJSON(t, map[string]string{"code": "000000"})
 }
 
 func TestEveryHandlerRefusesACrossOriginRequest(t *testing.T) {
