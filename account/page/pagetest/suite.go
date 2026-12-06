@@ -12,6 +12,11 @@
 //		pagetest.Run(t, pagetest.Harness{NewSite: newTestSite})
 //	}
 //
+// A site that mounts the account page for OIDC alone, with no deletion queue
+// and no deletion mail, runs [RunIdentities] instead. It runs the identity
+// checks below and none of the others, and asks the [Site] for
+// [Site.NewAccount] and the OIDC links and identities only.
+//
 // A [Site] is the site's [page.Config] and four ways to reach its accounts: a
 // way to create an account with a known password, a function that makes a
 // request with a valid session of an account, and one lookup per sign in path
@@ -153,6 +158,25 @@ type Harness struct {
 	NewSite func(t *testing.T) Site
 }
 
+// RunIdentities checks only the identity list and unlink of the site h
+// describes, each guard as its own subtest, with the names and the checks
+// [Run] gives them. It is for a site that mounts the account page for OIDC
+// alone, with no deletion queue. The checks call [page.OIDCConfig.Links],
+// [page.OIDCConfig.Identities] and [Site.NewAccount], and
+// [Site.NewPasswordlessAccount] when it is set. The site needs no
+// [page.Config.Store], [Site.SessionRequest] or [Site.SignIn], and the suite
+// calls no store method and sends no mail. A config without
+// [page.OIDCConfig.Identities] fails here, where [Run] skips the checks.
+func RunIdentities(t *testing.T, h Harness) {
+	t.Helper()
+
+	if h.NewSite == nil {
+		t.Fatal("pagetest: Harness.NewSite is required")
+	}
+
+	runChecks(t, h, identityChecks, validateIdentities)
+}
+
 // Run checks the site h describes, each guard as its own subtest.
 func Run(t *testing.T, h Harness) {
 	t.Helper()
@@ -161,10 +185,7 @@ func Run(t *testing.T, h Harness) {
 		t.Fatal("pagetest: Harness.NewSite is required")
 	}
 
-	checks := []struct {
-		name string
-		run  func(*testing.T, Site)
-	}{
+	checks := []check{
 		{"Delete/QueuesAndBlocksEveryPath", checkQueuesAndBlocks},
 		{"Delete/RepeatAnswers401", checkRepeat},
 		{"Delete/WrongPasswordQueuesNothing", checkWrongPassword},
@@ -179,12 +200,39 @@ func Run(t *testing.T, h Harness) {
 	}
 	checks = append(checks, identityChecks...)
 
+	runChecks(t, h, checks, validate)
+}
+
+// check is one named subtest of the suite.
+type check struct {
+	name string
+	run  func(*testing.T, Site)
+}
+
+// runChecks runs each check as a subtest on a site of its own, after
+// validating it.
+func runChecks(t *testing.T, h Harness, checks []check, valid func(*testing.T, Site)) {
+	t.Helper()
+
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) {
 			s := h.NewSite(t)
-			validate(t, s)
+			valid(t, s)
 			c.run(t, s)
 		})
+	}
+}
+
+// validateIdentities asks for what the identity checks use and no more.
+func validateIdentities(t *testing.T, s Site) {
+	t.Helper()
+
+	if s.NewAccount == nil {
+		t.Fatal("pagetest: Site needs NewAccount")
+	}
+
+	if s.Config.OIDC == nil || s.Config.OIDC.Links == nil || s.Config.OIDC.Identities == nil {
+		t.Fatal("pagetest: Site needs Config.OIDC.Links and Config.OIDC.Identities")
 	}
 }
 

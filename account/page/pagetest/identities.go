@@ -302,10 +302,7 @@ func checkConcurrentUnlinks(t *testing.T, s Site) {
 
 // identityChecks are the checks of the identity list and unlink, run for a
 // site that sets Config.OIDC.Identities.
-var identityChecks = []struct {
-	name string
-	run  func(*testing.T, Site)
-}{
+var identityChecks = []check{
 	{"OIDCIdentities/ListsTheLinksOfOneAccount", checkIdentitiesList},
 	{"OIDCIdentities/UnlinkRemovesOnlyItsOwnLink", checkUnlinkRemovesOne},
 	{"OIDCIdentities/UnlinkKeepsTheLastMethod", checkUnlinkKeepsTheLastMethod},
