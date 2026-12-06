@@ -381,10 +381,9 @@ func TestSecondFactorFinishRefusals(t *testing.T) {
 		pending := f.passwordStep()
 		var last *httptest.ResponseRecorder
 		for attempt := 1; attempt <= account.PendingAttempts; attempt++ {
-			body, challenge, fresh := f.begin(pending)
+			_, challenge, fresh := f.begin(pending)
 			last = f.finish(challenge, json.RawMessage(`{"id":"x"}`), fresh)
 			wantRefused(t, "malformed credential", last)
-			_ = body
 			pending = cookieOf(last, account.PendingCookieName)
 		}
 		wantPendingCleared(t, "last attempt", last)
@@ -506,7 +505,7 @@ func TestSecondFactorFinishRefusals(t *testing.T) {
 		f := newSF(t)
 		budget := account.SecondFactorKey(f.id.ID)
 
-		body, challenge, pending := f.begin(f.passwordStep())
+		_, challenge, pending := f.begin(f.passwordStep())
 		w := f.finish(challenge, json.RawMessage(`{}`), pending)
 		wantRefused(t, "wrong assertion", w)
 		if allowed, _ := f.limiter.Peek(budget); !allowed {
@@ -516,11 +515,10 @@ func TestSecondFactorFinishRefusals(t *testing.T) {
 		if allowed, _ := f.limiter.Take(budget); !allowed {
 			t.Fatal("could not spend the budget")
 		}
-		body, challenge, pending = f.begin(cookieOf(w, account.PendingCookieName))
+		body, challenge, pending := f.begin(cookieOf(w, account.PendingCookieName))
 		f.key.Count = 2
 		if w := f.finish(challenge, f.key.get(body), pending); w.Code != http.StatusOK {
 			t.Fatalf("with a spent budget: %d %s", w.Code, w.Body)
 		}
-		_ = body
 	})
 }
