@@ -84,10 +84,16 @@ func pendingKey(t *testing.T) string {
 func livePending(t *testing.T) account.PendingLogin {
 	t.Helper()
 
+	// The fingerprint is opaque to a store, so random bytes stand in for it.
+	var sum [sha256.Size]byte
+	if _, err := rand.Read(sum[:]); err != nil {
+		t.Fatalf("read random fingerprint: %v", err)
+	}
+
 	return account.PendingLogin{
 		AccountID:       "fake-account-" + pendingKey(t)[:8],
 		Login:           uniqueLogin(t, "pending"),
-		PasswordHashSum: sha256.Sum256([]byte(fakeHash)),
+		PasswordHashSum: sum,
 		AttemptsLeft:    account.PendingAttempts - 2,
 		// Whole seconds in UTC, so a store that keeps a timestamp to the
 		// microsecond gives back an equal time.

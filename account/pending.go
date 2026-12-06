@@ -5,6 +5,7 @@ package account
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -28,6 +29,23 @@ const pendingTokenBytes = 32
 // pendingTokenLen is the length of a token in unpadded base64url.
 var pendingTokenLen = base64.RawURLEncoding.EncodedLen(pendingTokenBytes)
 
+// pendingHashDomain keys the fingerprint of the stored password hash in a
+// pending login. It is a domain separator, not a secret: the fingerprint only
+// binds the record to the hash, and the hash itself is never a password.
+const pendingHashDomain = "govue/account/pending-hash/v1"
+
+// passwordHashSum is the fingerprint [PendingLogin.PasswordHashSum] holds for
+// the stored password hash.
+func passwordHashSum(hash string) [sha256.Size]byte {
+	m := hmac.New(sha256.New, []byte(pendingHashDomain))
+	m.Write([]byte(hash))
+
+	var sum [sha256.Size]byte
+	copy(sum[:], m.Sum(nil))
+
+	return sum
+}
+
 // PendingLogin is a half authenticated login as the [PendingStore] holds it:
 // the password step passed, and a second step has not yet finished it. It is
 // no session and grants nothing on its own.
@@ -40,10 +58,11 @@ type PendingLogin struct {
 	// step reads the account again through [Store.FindByLogin] with it.
 	Login string
 
-	// PasswordHashSum is the SHA-256 of the password hash the store held when
-	// the password step ended. A second step refuses the record when the
-	// stored hash no longer has this sum, so a password change between the
-	// two steps ends the pending login.
+	// PasswordHashSum is a fingerprint of the password hash the store held
+	// when the password step ended: an HMAC-SHA-256 of the stored hash under a
+	// fixed domain separator. A second step refuses the record when the
+	// stored hash no longer has this fingerprint, so a password change between
+	// the two steps ends the pending login. A store keeps it as opaque bytes.
 	PasswordHashSum [sha256.Size]byte
 
 	// AttemptsLeft is how many second steps may still be tried. A wrong one

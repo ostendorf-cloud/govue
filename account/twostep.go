@@ -5,8 +5,7 @@ package account
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
+	"crypto/hmac"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -137,7 +136,7 @@ func (s *Service) LoginPassword(ctx context.Context, login, password string) (Pa
 	err = s.pending.Put(ctx, key, PendingLogin{
 		AccountID:       rec.ID,
 		Login:           rec.Login,
-		PasswordHashSum: sha256.Sum256([]byte(hash)),
+		PasswordHashSum: passwordHashSum(hash),
 		AttemptsLeft:    PendingAttempts,
 		ExpiresAt:       expires,
 	})
@@ -227,9 +226,9 @@ func (s *Service) takePending(ctx context.Context, token string) (PendingLogin, 
 		return PendingLogin{}, Record{}, err
 	}
 
-	sum := sha256.Sum256([]byte(rec.PasswordHash))
+	sum := passwordHashSum(rec.PasswordHash)
 	if !found || rec.ID != p.AccountID || rec.PasswordHash == "" ||
-		subtle.ConstantTimeCompare(sum[:], p.PasswordHashSum[:]) != 1 {
+		!hmac.Equal(sum[:], p.PasswordHashSum[:]) {
 		return PendingLogin{}, Record{}, ErrInvalidCredentials
 	}
 
