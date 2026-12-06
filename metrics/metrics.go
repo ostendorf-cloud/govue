@@ -28,7 +28,10 @@
 // closed set of values it may hold. A value outside the set is recorded as
 // Other, so the number of series is fixed by the declaration and never by the
 // input. A metric has at most MaxLabels labels, and a label has about five
-// values and at most MaxLabelValues.
+// values and at most MaxLabelValues. A closed set that is larger by nature may
+// set Label.Wide, which raises the most to MaxWideLabelValues and nothing
+// else. A metric with no label at all is NewCounter, NewCounterFunc and
+// NewHistogram.
 //
 // A label is never a user, tenant, account, token, secret id, key, email, IP
 // address, path or error text: each is new for every user or request. Such a
