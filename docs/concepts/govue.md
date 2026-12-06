@@ -2652,19 +2652,56 @@ try {
   than no start. The error names the file and never a value. It reads the named files once and
   keeps them in memory, so a changed operator reaches the pages with the next start, and a site
   that serves `index.html` for every route sets `NoStore` so no cache keeps the old one.
+- The meta tag needs a script. A visitor without JavaScript, a crawler and a reader that
+  saves the page would see an imprint with no operator. `Operator.Fill` writes the values
+  into the text of the prerendered page as well, at start, so the served markup names the
+  operator before any script runs. The owner decided this on 2026-12-06: the server fills a
+  marker in the prerendered HTML, and no operator fact goes into the repository or the build
+  output.
+- The prerender writes a token per field: `__GOVUE_OPERATOR_<NAME>__`, where `<NAME>` is the
+  JSON name in upper snake case, such as `__GOVUE_OPERATOR_POSTAL_CODE__`. An optional field
+  sits on a line between `__GOVUE_OPERATOR_BEGIN_<NAME>__` and `__GOVUE_OPERATOR_END_<NAME>__`.
+  `Fill` removes the whole line with both tokens when the value is empty and keeps the line
+  without the tokens when it is set. The site writes the tokens next to the markup of the line,
+  with no space between, so a removed line leaves no gap. A required field has no line.
+- `Fill` replaces each token with `html.EscapeString` of the value, the escape of a text node.
+  It scans once, so a value that holds a token is never filled again. Lines do not nest. It
+  refuses an invalid operator, a missing file, a file with no token, an unknown token, a token
+  that is not closed or holds anything but `A` to `Z`, digits and `_`, a line around a
+  required field, a nested line, an end that does not match its begin and a line that is not
+  closed. A typo in a token would show a raw token to every visitor, which is worse than no
+  start. The error names the file and never a value. `Fill(build, files...)` takes
+  `index.html` by default, like `Inject`.
+- `Fill` and `Inject` compose on one file in either order and give one overlay over the
+  build, not one per call. The meta tag stays for the site's script, which renders the same
+  lines in the browser, and the text is there without it.
+- A site must never serve a token. The tokens and the placeholder are only in a build made for
+  a server that fills them, and a server that does not fill them refuses such a build at start.
 - govue ships no imprint or privacy text and no script that reads the tag. The site writes
   both, and the JSON names are the contract: `name`, `street`, `postalCode`, `city`, `email`,
   `country`, `phone`, `representative`, `register`, `vatId`, `contentResponsible` and
-  `dataProtection`, the optional ones left out when empty.
+  `dataProtection`, the optional ones left out when empty. The token names follow from them.
 - `example/` wires it in the frontend image: `OPERATOR_PAGES=true` makes the five variables
-  required and injects the operator into the imprint and the privacy page of every language,
-  which then must carry `__GOVUE_EXAMPLE_OPERATOR__` as the content of a meta tag. It is off by
-  default, because the placeholder pages of `web/example/` hold no operator.
+  required, injects the operator into the meta tag and fills the tokens in the imprint and the
+  privacy page of every language. The prerender of `web/example/` writes the tokens and
+  `__GOVUE_EXAMPLE_OPERATOR__` only when `OPERATOR_PAGES=true` at build time, the same switch.
+  Without it the pages hold no token and no operator. A frontend with the switch off refuses a
+  build that carries a token or the placeholder, so a visitor never reads a raw token. The
+  one server mode of `example/` serves `SITE_DIR` without the operator path, so a build with
+  tokens belongs to the frontend image only.
+- Three files in `web/example/testdata/` tie the two halves together. A Vitest test pins the
+  prerendered block with tokens. A Go test in `example/` serves it through `Fill` with
+  `operator.json`, reads name and address in both languages without a script and pins the
+  filled block (`go test ./example -run TestFrontendFillsTheOperator -update`). A Vitest test
+  renders the block in the browser from the same JSON and finds the same document.
 - Alternatives dropped. A field in `frontend.Config` would tie the frontend to one meta tag and
   one set of names, and a site with another page shape could not use it. Rendering the values
   into the prerendered pages at build time would put an address into an image and a build log,
   and the same image could not serve another operator. A template engine would add a second
-  escape context to reason about, where a single JSON attribute has one.
+  escape context per position and a language to learn, where a fixed token per field has one
+  escape, the text node. A comment as the marker would vanish from a minified build, and a
+  marker attribute would need an HTML parser to find the element. A line kept with an empty
+  value would leave a label with nothing after it.
 
 ### Build time pre-rendering
 
