@@ -259,6 +259,10 @@ type fixture struct {
 	pending           account.PendingStore
 	hasPasskey        func(ctx context.Context, accountID string) (bool, error)
 	allowPasswordOnly bool
+
+	// The fields of the recovery codes, passed to the ServiceConfig as set.
+	recovery       account.RecoveryStore
+	onRecoveryUsed func(ctx context.Context, id account.Identity, left int)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -316,6 +320,8 @@ func newFixtureWith(t *testing.T, configure func(*fixture)) *fixture {
 		Pending:            f.pending,
 		HasPasskey:         f.hasPasskey,
 		AllowPasswordOnly:  f.allowPasswordOnly,
+		Recovery:           f.recovery,
+		OnRecoveryCodeUsed: f.onRecoveryUsed,
 	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
