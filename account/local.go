@@ -107,6 +107,20 @@ type ServiceConfig struct {
 	// an unconfirmed TOTP secret counts as one without a second factor. The
 	// one shot [Service.Login] ignores it.
 	AllowPasswordOnly bool
+
+	// Recovery holds the hashed recovery codes behind
+	// [Service.LoginRecovery] and [Service.ReplaceRecoveryCodes]. Nil means
+	// the product offers no recovery codes: both answer
+	// [ErrRecoveryNotConfigured], and there is no recovery route.
+	Recovery RecoveryStore
+
+	// OnRecoveryCodeUsed, when set, is called once for every recovery code
+	// [Service.LoginRecovery] used up, so the product can tell the owner. It
+	// gets the account and the codes left, -1 when counting them failed. It
+	// runs after the sessions were ended or failed to end, with ctx detached
+	// from its cancellation, and before LoginRecovery returns. It must not
+	// block for long and has no way to stop the login.
+	OnRecoveryCodeUsed func(ctx context.Context, id Identity, left int)
 }
 
 // Enrolment is what [Service.SignUp] hands back for the person to put into an
@@ -163,6 +177,9 @@ type Service struct {
 	hasPasskey        func(ctx context.Context, accountID string) (bool, error)
 	allowPasswordOnly bool
 
+	recovery       RecoveryStore
+	onRecoveryUsed func(ctx context.Context, id Identity, left int)
+
 	// mac is hmacSHA1. Tests replace it to count the TOTP work.
 	mac macFunc
 }
@@ -214,6 +231,8 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		pending:           pending,
 		hasPasskey:        cfg.HasPasskey,
 		allowPasswordOnly: cfg.AllowPasswordOnly,
+		recovery:          cfg.Recovery,
+		onRecoveryUsed:    cfg.OnRecoveryCodeUsed,
 		mac:               hmacSHA1,
 	}, nil
 }

@@ -70,6 +70,11 @@ type SecondStep struct {
 	// ExpiresAt is when the pending login of Pending ends, the expiry of the
 	// password step. Zero when Pending is empty.
 	ExpiresAt time.Time
+
+	// RecoveryCodesLeft is how many recovery codes the account holds after a
+	// successful [Service.LoginRecovery], so the form can ask for a new set.
+	// Zero after every other step.
+	RecoveryCodesLeft int
 }
 
 // LoginPassword is the first step of the two step login. It checks login and
