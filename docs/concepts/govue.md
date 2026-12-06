@@ -357,7 +357,8 @@ The design of the library and the reasoning behind it.
   - A closed set that is larger by nature, such as the kinds of a service, sets `Label.Wide`.
     That raises the stop to 30 values (`MaxWideLabelValues`) and changes no other rule: the
     names, the repeats and `other` are checked as before. It is a deliberate choice per label,
-    never a default, and a set that is open ended does not qualify.
+    never a default, and a set that is open ended does not qualify. It belongs on one label per
+    metric, because the series of a metric are the product of its label sets.
   - A metric with no dimension uses `NewHistogram`, as `NewCounter` does for a counter. It takes
     the same buckets as `NewHistogramVec` and returns the function that records one value.
   - A label name is lower case snake case and appears once.
