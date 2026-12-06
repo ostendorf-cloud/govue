@@ -8,7 +8,7 @@
 // chain is actually assembled and kept correct, rather than living only in
 // a document that can drift from the packages it describes. See
 // (*app).handler for the two chains and why each position is forced,
-// (*app).adminHandler for the second listener health and metrics moved to,
+// (*app).metricsPortHandler for the second listener health and metrics moved to,
 // and docs/concepts/govue.md for the reasoning behind both.
 package main
 
@@ -73,7 +73,7 @@ func run() error {
 		}()
 	}
 
-	return httpserver.RunAdmin(ctx, httpserver.Config{
+	return httpserver.RunMetrics(ctx, httpserver.Config{
 		Addr:    cfg.addr,
 		Handler: a.handler(),
 		Logger:  logger,
@@ -82,8 +82,8 @@ func run() error {
 		// server stops accepting connections at all. This runs once, for
 		// both listeners, however many are running.
 		BeforeShutdown: a.health.Drain,
-	}, httpserver.AdminConfig{
-		Addr:    cfg.adminAddr,
-		Handler: a.adminHandler(),
+	}, httpserver.MetricsConfig{
+		Addr:    cfg.metricsAddr,
+		Handler: a.metricsPortHandler(),
 	})
 }

@@ -821,18 +821,18 @@ func TestAppAccessLogCarriesThePatternNotThePath(t *testing.T) {
 		strings.Contains(logs.String(), "token=abc") {
 		t.Errorf("the log holds the path or the query:\n%s", logs.String())
 	}
-	scrape := body(t, do(t, s.AdminHandler(), http.MethodGet, "/metrics", nil))
+	scrape := body(t, do(t, s.MetricsHandler(), http.MethodGet, "/metrics", nil))
 	if !strings.Contains(scrape, `route="GET /"`) || strings.Contains(scrape, "id-4711-secret") {
 		t.Errorf("the metrics do not count the fallback by its pattern:\n%s", scrape)
 	}
 }
 
-func TestAppAdminHandlerServesProbesOnly(t *testing.T) {
+func TestAppMetricsHandlerServesProbesOnly(t *testing.T) {
 	t.Parallel()
 	s := newApp(t, nil)
 	for _, target := range []string{"/healthz", "/readyz", "/metrics"} {
-		if res := do(t, s.AdminHandler(), http.MethodGet, target, nil); res.StatusCode != http.StatusOK {
-			t.Errorf("admin %s: status = %d", target, res.StatusCode)
+		if res := do(t, s.MetricsHandler(), http.MethodGet, target, nil); res.StatusCode != http.StatusOK {
+			t.Errorf("metrics %s: status = %d", target, res.StatusCode)
 		}
 		// On the public handler they are routes of the app, never the probe.
 		if got := body(t, do(t, s.Handler(), http.MethodGet, target, nil)); got != appIndex {
@@ -840,7 +840,7 @@ func TestAppAdminHandlerServesProbesOnly(t *testing.T) {
 		}
 	}
 	s.Health().Drain()
-	if res := do(t, s.AdminHandler(), http.MethodGet, "/readyz", nil); res.StatusCode != http.StatusServiceUnavailable {
+	if res := do(t, s.MetricsHandler(), http.MethodGet, "/readyz", nil); res.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("readyz after Drain: status = %d, want 503", res.StatusCode)
 	}
 	if err := s.Close(t.Context()); err != nil {

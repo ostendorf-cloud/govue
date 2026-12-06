@@ -407,7 +407,7 @@ func newApp(cfg config, logger *slog.Logger) (*app, error) {
 
 	// Page view counting. The same resolver as the access log and the rate
 	// limiter decides the client address, and the dropped views are counted
-	// in the registry the admin listener serves. Both an unset UMAMI_URL and
+	// in the registry the metrics port serves. Both an unset UMAMI_URL and
 	// UMAMI_WEBSITE_ID give an inert client, so nothing is sent.
 	viewsAnalytics, err := analytics.New(cfg.umami, analytics.Options{
 		Hostname:   cfg.siteHost,
@@ -433,9 +433,9 @@ func newApp(cfg config, logger *slog.Logger) (*app, error) {
 // for why a single flat chain cannot get both the access log and a
 // self-answering middleware right at once.
 //
-// Health and metrics are not mounted here any more: see (*app).adminHandler
+// Health and metrics are not mounted here any more: see (*app).metricsPortHandler
 // and docs/concepts/govue.md for why they moved to the second listener
-// httpserver.RunAdmin serves them on in main.go.
+// httpserver.RunMetrics serves them on in main.go.
 func (a *app) handler() http.Handler {
 	mux := http.NewServeMux()
 
@@ -547,8 +547,8 @@ func (a *app) handler() http.Handler {
 	)
 }
 
-// adminHandler builds the handler httpserver.RunAdmin serves on the second,
-// administrative listener in main.go: the liveness and readiness probes and
+// metricsPortHandler builds the handler httpserver.RunMetrics serves on the
+// second listener, the metrics port, in main.go: the liveness and readiness probes and
 // the Prometheus scrape, none of which this application's Ingress ever
 // routes to. See docs/concepts/govue.md for the reasoning.
 //
@@ -563,7 +563,7 @@ func (a *app) handler() http.Handler {
 // about scraping Prometheus, which is not a loop worth closing. Recover and
 // RequestID stay, because a panic here is still worth catching and still
 // worth a correlatable log line.
-func (a *app) adminHandler() http.Handler {
+func (a *app) metricsPortHandler() http.Handler {
 	mux := http.NewServeMux()
 	a.health.Handle(mux)
 	mux.Handle("GET /metrics", a.metricsHandler)

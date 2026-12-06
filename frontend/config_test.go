@@ -325,9 +325,9 @@ func TestNewAcceptsABuildWithoutAssets(t *testing.T) {
 	}
 }
 
-func TestRunNeedsTheAdminAddress(t *testing.T) {
+func TestRunNeedsTheMetricsAddress(t *testing.T) {
 	err := newServer(t).Run(context.Background(), ":0", "")
-	if err == nil || !strings.Contains(err.Error(), "admin address is required") {
-		t.Errorf("Run error = %v, want the missing admin address", err)
+	if err == nil || !strings.Contains(err.Error(), "metrics address is required") {
+		t.Errorf("Run error = %v, want the missing metrics address", err)
 	}
 }

@@ -129,7 +129,7 @@ repeated here.
   `web/example/testdata/` holds the fixtures the Go and the Vitest test share.
 - `frontend` is the frontend image of a site that splits frontend and API: `New` reads the
   Vite build with the prerender output into memory and refuses a build without a 404 page or a
-  legal page per language, `Run` serves it with the admin listener. Every path that answers 200
+  legal page per language, `Run` serves it with the metrics port. Every path that answers 200
   is a key of that table. A non canonical path (encoded slash, backslash, dot, percent or NUL,
   `//`, a dot segment or dotfile) answers 404 before routing. Pages carry the theme boot script
   through `themeboot.InjectStatic`, and `script-src` carries `themeboot.Hash`, both with
@@ -146,7 +146,7 @@ repeated here.
   200 or a 304 of a page counts by its pattern and nothing else counts. The frontend registers
   `analytics_views_dropped_total` on its own metrics, and `Run` closes the client.
   `Server.Registry()` is that registry: a site registers its own metrics into it through the
-  `metrics` helpers and they show on the admin `/metrics`. `metrics.Registry` aliases the type
+  `metrics` helpers and they show on the metrics port's `/metrics`. `metrics.Registry` aliases the type
   `NewRegistry` returns.
   `Config.DevAPIProxy` forwards `/api/` to a loopback or single label host for a compose stack,
   only with `Config.Development`, which the package never reads from the environment. Without

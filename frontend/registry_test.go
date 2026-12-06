@@ -13,17 +13,17 @@ import (
 	"github.com/ostendorf-cloud/govue/metrics"
 )
 
-// scrape returns the body of GET /metrics on the admin handler of s.
+// scrape returns the body of GET /metrics on the metrics handler of s.
 func scrape(t *testing.T, s *frontend.Server) string {
 	t.Helper()
-	res := do(t, s.AdminHandler(), http.MethodGet, "/metrics", nil)
+	res := do(t, s.MetricsHandler(), http.MethodGet, "/metrics", nil)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("GET /metrics = %d, want 200", res.StatusCode)
 	}
 	return body(t, res)
 }
 
-func TestSiteMetricsAppearOnTheAdminHandler(t *testing.T) {
+func TestSiteMetricsAppearOnTheMetricsHandler(t *testing.T) {
 	site := func(t *testing.T) *frontend.Server {
 		s, err := frontend.New(testConfig(buildOf(routes), io.Discard))
 		if err != nil {

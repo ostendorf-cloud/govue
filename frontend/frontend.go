@@ -43,8 +43,8 @@
 // AppConfig.Legal the legal aliases of language.HandleLegal redirect to the
 // pages of the app's router. See AppConfig.
 //
-// Run serves the handler and the admin listener with httpserver.RunAdmin:
-// health, readiness and metrics on the admin listener only, the access log,
+// Run serves the handler and the metrics port with httpserver.RunMetrics:
+// health, readiness and metrics on the metrics port only, the access log,
 // the metrics middleware and the client IP resolver on the public one, the
 // chain order of example/.
 //
@@ -198,8 +198,8 @@ type Server struct {
 	logger  *slog.Logger
 	health  *health.Registry
 	handler http.Handler
-	admin   http.Handler
-	// registry is the one the admin handler serves and the public chain
+	metrics http.Handler
+	// registry is the one the metrics handler serves and the public chain
 	// records into.
 	registry *metrics.Registry
 	// views is Config.Analytics, nil when the site counts nothing.
@@ -338,7 +338,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	notFound := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { s.writeNotFound(w, s.fallback) })
 	srv.handler = publicChain(site, notFound, cfg.Logger, security, httpMetrics, accessLog)
-	srv.admin = adminHandler(srv.health, metrics.Handler(registry), cfg.Logger)
+	srv.metrics = metricsPortHandler(srv.health, metrics.Handler(registry), cfg.Logger)
 	return srv, nil
 }
 
@@ -379,13 +379,13 @@ func publicChain(site, notFound http.Handler, logger *slog.Logger, security midd
 	)
 }
 
-// adminHandler serves health, readiness and the metrics, behind Recover and
-// RequestID only.
-func adminHandler(h *health.Registry, metricsHandler http.Handler, logger *slog.Logger) http.Handler {
-	adminMux := http.NewServeMux()
-	h.Handle(adminMux)
-	adminMux.Handle("GET /metrics", metricsHandler)
-	return middleware.Chain(adminMux,
+// metricsPortHandler serves health, readiness and the metrics, behind Recover
+// and RequestID only.
+func metricsPortHandler(h *health.Registry, metricsHandler http.Handler, logger *slog.Logger) http.Handler {
+	metricsMux := http.NewServeMux()
+	h.Handle(metricsMux)
+	metricsMux.Handle("GET /metrics", metricsHandler)
+	return middleware.Chain(metricsMux,
 		middleware.Recover(logger),
 		middleware.RequestID(logger),
 	)
@@ -396,16 +396,16 @@ func adminHandler(h *health.Registry, metricsHandler http.Handler, logger *slog.
 // It serves no health, readiness or metrics route.
 func (s *Server) Handler() http.Handler { return s.handler }
 
-// AdminHandler serves GET /healthz, GET /readyz and GET /metrics, behind
-// Recover and RequestID only. It belongs on the admin listener, which the
+// MetricsHandler serves GET /healthz, GET /readyz and GET /metrics, behind
+// Recover and RequestID only. It belongs on the metrics port, which the
 // Ingress never routes.
-func (s *Server) AdminHandler() http.Handler { return s.admin }
+func (s *Server) MetricsHandler() http.Handler { return s.metrics }
 
 // Health is the readiness registry. Run drains it before shutdown. A site
 // may add a check, a frontend ordinarily has none.
 func (s *Server) Health() *health.Registry { return s.health }
 
-// Registry is the metrics registry behind AdminHandler's GET /metrics, the one
+// Registry is the metrics registry behind MetricsHandler's GET /metrics, the one
 // that holds the request metrics, the Go runtime and process collectors and,
 // with Config.Analytics, analytics_views_dropped_total. A site registers its
 // own metrics into it, through metrics.NewCounter, metrics.NewCounterVec and
@@ -419,24 +419,24 @@ func (s *Server) Health() *health.Registry { return s.health }
 // site and never reads from it.
 func (s *Server) Registry() *metrics.Registry { return s.registry }
 
-// Run serves Handler on addr and AdminHandler on adminAddr with
-// httpserver.RunAdmin until ctx is cancelled, and fails readiness before the
-// drain delay. adminAddr is required: without it no probe and no metric
+// Run serves Handler on addr and MetricsHandler on metricsAddr with
+// httpserver.RunMetrics until ctx is cancelled, and fails readiness before the
+// drain delay. metricsAddr is required: without it no probe and no metric
 // would be served. Once the listeners stopped, Run closes Config.Analytics
 // within AnalyticsCloseTimeout, so the queued views are sent, and returns
 // both errors joined.
-func (s *Server) Run(ctx context.Context, addr, adminAddr string) error {
-	if adminAddr == "" {
-		return errors.New("frontend: run: the admin address is required, the probes and the metrics live there")
+func (s *Server) Run(ctx context.Context, addr, metricsAddr string) error {
+	if metricsAddr == "" {
+		return errors.New("frontend: run: the metrics address is required, the probes and the metrics live there")
 	}
-	err := httpserver.RunAdmin(ctx, httpserver.Config{
+	err := httpserver.RunMetrics(ctx, httpserver.Config{
 		Addr:           addr,
 		Handler:        s.handler,
 		Logger:         s.logger,
 		BeforeShutdown: s.health.Drain,
-	}, httpserver.AdminConfig{
-		Addr:    adminAddr,
-		Handler: s.admin,
+	}, httpserver.MetricsConfig{
+		Addr:    metricsAddr,
+		Handler: s.metrics,
 	})
 	// The listeners have stopped, so the run context is done: Close gets a
 	// fresh one, bounded by AnalyticsCloseTimeout.

@@ -34,7 +34,7 @@ const frontendCommand = "frontend"
 // and nothing else.
 type frontendConfig struct {
 	addr           string
-	adminAddr      string
+	metricsAddr    string
 	logLevel       slog.Level
 	trustedProxies []netip.Prefix
 	allowPlainHTTP bool
@@ -100,7 +100,7 @@ func operatorFiles() []string {
 	return files
 }
 
-// loadFrontendConfig reads ADDR, ADMIN_ADDR, LOG_LEVEL, TRUSTED_PROXIES,
+// loadFrontendConfig reads ADDR, METRICS_ADDR, LOG_LEVEL, TRUSTED_PROXIES,
 // ALLOW_PLAIN_HTTP, SITE_HOST, the UMAMI_ variables, DEVELOPMENT,
 // DEV_API_PROXY, OPERATOR_PAGES with the OPERATOR_ variables it requires and
 // SITE_DIR, which is required here.
@@ -108,9 +108,9 @@ func loadFrontendConfig(getenv func(string) string) (frontendConfig, error) {
 	l := envconf.New(getenv)
 	var problems []error
 	cfg := frontendConfig{
-		addr:      l.String("ADDR", ":8080"),
-		adminAddr: l.String("ADMIN_ADDR", ":8081"),
-		siteDir:   l.Required("SITE_DIR"),
+		addr:        l.String("ADDR", ":8080"),
+		metricsAddr: l.String("METRICS_ADDR", ":8081"),
+		siteDir:     l.Required("SITE_DIR"),
 	}
 	level, err := logging.Level(l.String("LOG_LEVEL", "info"))
 	if err != nil {
@@ -142,8 +142,8 @@ func loadFrontendConfig(getenv func(string) string) (frontendConfig, error) {
 			cfg.operator = &op
 		}
 	}
-	if cfg.adminAddr == "" {
-		problems = append(problems, errors.New("ADMIN_ADDR: must not be empty, the probes and the metrics live there"))
+	if cfg.metricsAddr == "" {
+		problems = append(problems, errors.New("METRICS_ADDR: must not be empty, the probes and the metrics live there"))
 	}
 	if err := errors.Join(append(problems, l.Err())...); err != nil {
 		return frontendConfig{}, fmt.Errorf("example: load frontend config: %w", err)
@@ -221,7 +221,7 @@ func newFrontend(cfg frontendConfig, logger *slog.Logger) (*frontend.Server, err
 
 // runFrontend runs the example as the frontend image until ctx is
 // cancelled: the public listener on ADDR, the probes and the metrics on
-// ADMIN_ADDR.
+// METRICS_ADDR.
 func runFrontend(ctx context.Context, getenv func(string) string) error {
 	cfg, err := loadFrontendConfig(getenv)
 	if err != nil {
@@ -232,5 +232,5 @@ func runFrontend(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
-	return s.Run(ctx, cfg.addr, cfg.adminAddr)
+	return s.Run(ctx, cfg.addr, cfg.metricsAddr)
 }

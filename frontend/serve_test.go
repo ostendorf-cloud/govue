@@ -419,26 +419,26 @@ func TestNoAPIAndNoOtherMethod(t *testing.T) {
 	}
 }
 
-func TestAdminHandlerServesProbesAndMetricsOnly(t *testing.T) {
+func TestMetricsHandlerServesProbesAndMetricsOnly(t *testing.T) {
 	s := newServer(t)
 	_ = body(t, do(t, s.Handler(), http.MethodGet, "/de/", nil))
 
-	admin := s.AdminHandler()
+	metricsPort := s.MetricsHandler()
 	for _, target := range []string{"/healthz", "/readyz"} {
-		if res := do(t, admin, http.MethodGet, target, nil); res.StatusCode != http.StatusOK {
+		if res := do(t, metricsPort, http.MethodGet, target, nil); res.StatusCode != http.StatusOK {
 			t.Errorf("%s: status = %d", target, res.StatusCode)
 		}
 	}
-	metricsBody := body(t, do(t, admin, http.MethodGet, "/metrics", nil))
+	metricsBody := body(t, do(t, metricsPort, http.MethodGet, "/metrics", nil))
 	if !strings.Contains(metricsBody, `route="GET /de/{$}"`) {
 		t.Errorf("the metrics do not count the page by its pattern:\n%s", metricsBody)
 	}
-	if res := do(t, admin, http.MethodGet, "/de/", nil); res.StatusCode != http.StatusNotFound {
-		t.Errorf("the admin handler serves a page: %d", res.StatusCode)
+	if res := do(t, metricsPort, http.MethodGet, "/de/", nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("the metrics handler serves a page: %d", res.StatusCode)
 	}
 
 	s.Health().Drain()
-	if res := do(t, admin, http.MethodGet, "/readyz", nil); res.StatusCode != http.StatusServiceUnavailable {
+	if res := do(t, metricsPort, http.MethodGet, "/readyz", nil); res.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("readyz after Drain: status = %d, want 503", res.StatusCode)
 	}
 }
