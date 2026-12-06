@@ -61,6 +61,91 @@ func fieldByKey(key string) (fillField, bool) {
 	return fillField{}, false
 }
 
+// derivedToken is a token that is no field of [Operator] but a value derived
+// from the fields. It has no line.
+type derivedToken struct {
+	key string
+	// value returns the text to write, already escaped for its position. line
+	// is the key of the open optional line, empty outside one. An error names
+	// the rule and never a value.
+	value func(o Operator, line string) (string, error)
+}
+
+// derivedTokens are the three derived tokens, see [Operator.Fill].
+var derivedTokens = []derivedToken{
+	{key: "EMAIL_HREF", value: func(o Operator, _ string) (string, error) {
+		return html.EscapeString("mailto:" + percentEncode(o.Email)), nil
+	}},
+	{key: "PHONE_HREF", value: func(o Operator, line string) (string, error) {
+		if o.Phone == "" {
+			// Inside the PHONE line the whole line is dropped, so nothing is written.
+			if line == "PHONE" {
+				return "", nil
+			}
+			return "", fmt.Errorf("the token %sPHONE_HREF__ sits outside the PHONE line while OPERATOR_PHONE is empty", tokenPrefix)
+		}
+		digits, ok := phoneDigits(o.Phone)
+		if !ok {
+			return "", fmt.Errorf("the token %sPHONE_HREF__ needs OPERATOR_PHONE with at least one digit", tokenPrefix)
+		}
+		return html.EscapeString("tel:" + digits), nil
+	}},
+	{key: "CONTENT_RESPONSIBLE_OR_NAME", value: func(o Operator, _ string) (string, error) {
+		if o.ContentResponsible != "" {
+			return html.EscapeString(o.ContentResponsible), nil
+		}
+		return html.EscapeString(o.Name), nil
+	}},
+}
+
+// derivedByKey finds the derived token a token names.
+func derivedByKey(key string) (derivedToken, bool) {
+	for _, d := range derivedTokens {
+		if d.key == key {
+			return d, true
+		}
+	}
+	return derivedToken{}, false
+}
+
+// percentEncode writes s as a URI path segment. Only the unreserved characters
+// and @ stay as they are, every other byte becomes %XX, so a value never
+// changes the scheme and holds no quote, bracket or ampersand.
+func percentEncode(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			c == '-', c == '.', c == '_', c == '~', c == '@':
+			b.WriteByte(c)
+		default:
+			b.WriteByte('%')
+			b.WriteByte(hex[c>>4])
+			b.WriteByte(hex[c&0x0f])
+		}
+	}
+	return b.String()
+}
+
+// phoneDigits keeps the ASCII digits of phone and a leading +. It reports
+// false when phone holds no digit.
+func phoneDigits(phone string) (string, bool) {
+	var b strings.Builder
+	if strings.HasPrefix(phone, "+") {
+		b.WriteByte('+')
+	}
+	digits := 0
+	for i := 0; i < len(phone); i++ {
+		if c := phone[i]; c >= '0' && c <= '9' {
+			b.WriteByte(c)
+			digits++
+		}
+	}
+	return b.String(), digits > 0
+}
+
 // Fill returns build with the operator written into the text of each of
 // files, or of DefaultFile when none is named. It is the way to an imprint and
 // a privacy page that name the operator without JavaScript: the prerendered
@@ -77,11 +162,26 @@ func fieldByKey(key string) (fillField, bool) {
 // the value is empty, and only the two tokens are removed when it is set.
 // Lines do not nest. A line holds any text, other field tokens included.
 //
+// Three derived tokens have no line of their own:
+//
+//   - __GOVUE_OPERATOR_EMAIL_HREF__ is "mailto:" and the address with every
+//     byte but letters, digits, - . _ ~ and @ percent encoded, then
+//     html.EscapeString. It is for the value of a quoted attribute.
+//   - __GOVUE_OPERATOR_PHONE_HREF__ is "tel:" and the ASCII digits of the
+//     phone, a leading + kept, for the same position. It belongs inside the
+//     PHONE line. Outside it, Fill refuses it while the phone is empty, and
+//     everywhere it refuses it when the phone is set and holds no digit. A
+//     digit in brackets, such as the 0 of +49 (0) 30, stays in the number.
+//   - __GOVUE_OPERATOR_CONTENT_RESPONSIBLE_OR_NAME__ is the content
+//     responsible, or the name when that is empty, escaped like a field token
+//     for a text node.
+//
 // Fill refuses an invalid operator, an operator with a value that holds the
 // text __GOVUE_OPERATOR_, which [Operator.Inject] may already have written
 // into the page, a file that is missing, a file with no
 // token at all, a token for an unknown field, a line for a required field, a
-// nested line and a begin or end token without its partner, because such a
+// nested line, a begin or end token without its partner and a derived token
+// used against its rule, because such a
 // build would serve a page with a raw token or with no operator. An error
 // names the file and the rule and never a value. The result serves the changed
 // files from memory and every other name from build, like [Operator.Inject],
@@ -162,6 +262,18 @@ func (o Operator) fill(page string) (string, error) {
 			}
 			line, drop = "", false
 		default:
+			if d, ok := derivedByKey(name); ok {
+				// The rule holds inside a dropped line too, so a refusal
+				// never depends on a value of the operator elsewhere.
+				v, err := d.value(o, line)
+				if err != nil {
+					return "", err
+				}
+				if !drop {
+					out.WriteString(v)
+				}
+				break
+			}
 			f, ok := fieldByKey(name)
 			if !ok {
 				return "", fmt.Errorf("the token %s%s__ names no field of the operator", tokenPrefix, name)
