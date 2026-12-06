@@ -52,8 +52,9 @@ carry enough entropy for a fast hash. The optional interface keeps every existin
 - The cookie is cleared on success and whenever the pending login ends.
 - The cookie value is 32 random bytes. The store keys the record by their SHA-256, so a store
   dump yields no usable cookie.
-- The record holds the account id, the login, a SHA-256 of the password hash, the attempts left
-  and the expiry.
+- The record holds the account id, the login, a fingerprint of the password hash, the attempts
+  left and the expiry. The fingerprint is HMAC-SHA-256 of the hash under the fixed public key
+  `govue/account/pending-hash/v1`. The key is a domain separator, not a secret.
 - `account.Store` has only `FindByLogin`. A second step reads the account by the login of the
   record and refuses it when the id differs from the record's account id.
 - The bound hash is the one the store holds when the password step ends. After a successful
@@ -144,6 +145,19 @@ carry enough entropy for a fast hash. The optional interface keeps every existin
   second factor gets no session from the password step.
 - An account with an unconfirmed TOTP secret counts as one without a second factor. Its password
   step yields a session only with `AllowPasswordOnly`.
+- `PasswordStep.TOTP` is true only with a `TOTPCounter` above zero and a non-empty secret. An
+  account with a counter and no secret could never pass `LoginTOTP`, so it counts as one
+  without TOTP. It gets the password only path when the product opts in, and
+  `ErrNoSecondFactor` otherwise.
+
+### Failure handling in the second step
+
+- A store failure in a second step ends the login. The record is not put back, and the person
+  starts again with the password.
+- A failed put back of the record logs at Warn with the account id and answers
+  `ErrInvalidCredentials` with no token. The answer looks like an ended login.
+- The service checks expiry and attempts again after `Take`. A store that misses them, as the
+  contract requires it not to, still cannot hand out a stale record.
 
 ### Scope
 
