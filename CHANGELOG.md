@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.18.0](https://github.com/ostendorf-cloud/govue/compare/v0.17.0...v0.18.0) (2026-12-06)
+
+### Features
+
+- **operator:** fill link targets and a name fallback ([#406](https://github.com/ostendorf-cloud/govue/pull/406))
+- **devicehttp:** redeem a recovery code for a device token ([#405](https://github.com/ostendorf-cloud/govue/pull/405))
+- **frontend:** expose the HTTP metrics middleware of the public chain ([#403](https://github.com/ostendorf-cloud/govue/pull/403))
+- **pagetest:** add RunIdentities for sites without a deletion store ([#402](https://github.com/ostendorf-cloud/govue/pull/402))
+- **web:** add the two step login form and recovery codes ([#398](https://github.com/ostendorf-cloud/govue/pull/398))
+- **example:** wire the two step login and the passkey second step ([#397](https://github.com/ostendorf-cloud/govue/pull/397))
+- **passkey:** add the passkey second step of the two step login ([#395](https://github.com/ostendorf-cloud/govue/pull/395))
+- **account:** add the two step login handlers ([#394](https://github.com/ostendorf-cloud/govue/pull/394))
+- **account:** add recovery codes and the recovery code login ([#392](https://github.com/ostendorf-cloud/govue/pull/392))
+- **account:** add the pending state and the two login steps ([#389](https://github.com/ostendorf-cloud/govue/pull/389))
+
 ## [v0.17.0](https://github.com/ostendorf-cloud/govue/compare/v0.16.0...v0.17.0) (2026-12-06)
 
 ### Breaking Changes
