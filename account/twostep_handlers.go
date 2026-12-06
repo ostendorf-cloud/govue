@@ -315,8 +315,10 @@ func (h *Handlers) secondStep(w http.ResponseWriter, r *http.Request,
 		return res, nil
 	case errors.Is(err, ErrInvalidCredentials):
 		if h.limiter != nil {
-			// The held record passed every check of the pending login, so
-			// this refusal is a wrong code. Take reports a race lost to a
+			// The hold passed every check, but the step takes the record
+			// again, so this refusal is a wrong code or a pending login
+			// that ended in between (expired, or the password changed). A
+			// token is taken in both cases. Take reports a race lost to a
 			// concurrent attempt, and the refusal stands either way.
 			_, _ = h.limiter.Take(budgetKey)
 		}

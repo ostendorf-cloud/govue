@@ -37,10 +37,10 @@ describe('GovueRecoveryCodes', () => {
     const items = list.querySelectorAll('li')
     expect(items).toHaveLength(10)
     // The server sends ABCD-EFGH-IJKL-MNOP, and the page shows that one form.
-    expect(items[0].textContent).toBe('NEWS-ET10-0ABC-DEFG')
-    expect(items[9].textContent).toBe('NEWS-ET10-9ABC-DEFG')
+    expect(items[0].textContent).toBe('NEWS-ETBA-ABCD-EFGH')
+    expect(items[9].textContent).toBe('NEWS-ETBJ-ABCD-EFGH')
     for (const item of items) {
-      expect(item.textContent).toMatch(/^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/)
+      expect(item.textContent).toMatch(/^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/)
     }
     expect(server.requests[0].url).toBe('/api/v1/account/recovery-codes')
     expect(server.requests[0].body).toEqual({ password: 'right-password' })

@@ -132,7 +132,7 @@ func TestTwoStepLoginPasswordThenRecoveryCode(t *testing.T) {
 	if w.Code != http.StatusOK || session == nil || notesStatus(t, a, session) != http.StatusOK {
 		t.Fatalf("recovery step = %d %s", w.Code, w.Body)
 	}
-	if !strings.Contains(log.String(), "recovery code used") {
+	if !strings.Contains(log.String(), "example: owner notice for a used recovery code") {
 		t.Fatal("the used recovery code was not logged")
 	}
 	if strings.Contains(log.String(), set.Codes[0]) {

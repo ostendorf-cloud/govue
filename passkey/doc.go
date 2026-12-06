@@ -23,8 +23,9 @@
 // [ChallengeStore] under a random id and send that id in an HttpOnly cookie.
 // The finish handlers take it, which deletes it in the same step, whatever
 // the outcome. A registration challenge is bound to the account that began
-// it, a login challenge to the browser that holds the cookie, and neither
-// finishes the other ceremony. [MemoryChallengeStore] is the bounded default
+// it, a login challenge to the browser that holds the cookie, and a second
+// factor challenge to the account of the pending login it began for. No
+// ceremony finishes another. [MemoryChallengeStore] is the bounded default
 // for one process.
 //
 // A new begin replaces the cookie, so a browser runs one ceremony at a time.
@@ -48,10 +49,29 @@
 // only and SameSite=Strict, and a login finish starts the application's
 // session through StartSession.
 //
+// # The passkey second step
+//
+// [SecondStep] is the one way this package reaches a pending login of the
+// two step login. [account.Handlers] implements it with
+// [account.Handlers.HoldPendingLogin] and
+// [account.Handlers.FinishPendingLogin]. The begin handler holds the pending
+// login: it checks it, puts it back under a fresh token, sets the pending
+// cookie to that token and keeps the reference to it, never the token, in the
+// challenge on the server. The finish handler reads no pending cookie. It
+// takes the pending login from the reference in the challenge, so a cookie
+// swapped between begin and finish changes nothing. A failed assertion costs
+// one attempt of the pending login like a wrong TOTP code, and a passed one
+// uses it up and starts the session through StartSession.
+//
+// The passkey step neither peeks nor takes the budget of
+// account.SecondFactorKey, and it has no known device memory: it does not
+// read or set the known device cookie of account.KnownDevices.
+//
 // # Accounts
 //
-// The package imports account for [account.Identity] only. A passkey login
-// hands the application the same Identity a password and TOTP login does,
+// The package imports account for [account.Identity], the code and error of a
+// refused login and the [SecondStep] contract it checks against
+// [account.Handlers]. A passkey login hands the application the same Identity a password and TOTP login does,
 // through a StartSession callback with the signature of
 // account.HandlerConfig.StartSession, so the application passes one function
 // to both. account does not import this package, so an application without
@@ -62,7 +82,8 @@
 // account, not the account id. See [Credential].
 //
 // Deleting the last passkey of an account is refused when
-// [Config.OtherFactors] reports no other way to log in. Recovery codes are
-// not part of this version: an account that loses its TOTP device and every
-// passkey is locked out.
+// [Config.OtherFactors] reports no other way to log in. Recovery codes belong
+// to the account package, and the product decides whether OtherFactors counts
+// them. Without recovery codes, an account that loses its TOTP device and
+// every passkey is locked out.
 package passkey

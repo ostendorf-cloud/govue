@@ -50,6 +50,14 @@ repeated here.
   (`auth.rotation: 'owner'`), every other one is `'none'`. A client with its own `auth.storage`
   must say which, with no default, and `'none'` needs a storage. The types and `createClient`
   refuse anything else.
+- `GovueLoginForm` has `steps`: `one` (default) posts password and code together, `two` runs the
+  password, then the second step the server offers (authenticator code, passkey, and with
+  `recovery` a recovery code). `two` takes `path` as the prefix of `<path>/password`, `/totp` and
+  `/recovery`, and `passkeyPath` for the passkey routes. It needs the cookie client: a bearer
+  client gets no form and a dev warning. `GovueRecoveryCodes` makes a new set for a signed in
+  account behind the password, shows it once and drops it on hide. `usePasskey().secondStep()`
+  and `GovuePasskeyButton` with `mode="second"` finish a pending login with a passkey, cookie
+  client only. "The two step login in the web app" in the concept doc is the spec.
 - `GovueMcpAccess` is the MCP section of an account settings page and takes no client: the app
   passes the endpoint, tools, scopes, tokens, `maxTokens` and `lifetimes`, owns every call and
   reports it through `busy`, `problem` and `secret`, and listens to `mint`, `revoke` and
@@ -309,9 +317,18 @@ repeated here.
   `account.FoldLogin` folds ASCII letters only and is the one case rule for such a login.
 - `passkey` holds WebAuthn passkeys next to the password and TOTP login: `Config`, the five
   method `Store`, the single use `ChallengeStore` with a bounded in memory default, and the JSON
-  handlers. It imports `account` for `Identity` only and never `session`. Its `StartSession` has
-  the signature of the account one. The RP id and the origins are required configuration and
-  never come from a request. A finish clears the challenge cookie and uses the challenge up,
+  handlers for three ceremonies: register, login and the second factor of the two step login.
+  It imports `account` for `Identity`, the refusal code and error, and the `SecondStep` contract
+  that `*account.Handlers` satisfies, and never `session`. Its `StartSession` has the signature
+  of the account one. `Config.SecondStep` is nil to turn the passkey second step off (404).
+  `account.Handlers.HoldPendingLogin` and `FinishPendingLogin` are the two calls it makes:
+  `SecondFactorFinish` takes the pending login from the reference stored in the challenge, never
+  from the pending cookie, and the step has no `KnownDevices` memory and takes no
+  `SecondFactorKey` budget. `account` also has recovery codes (`ServiceConfig.Recovery`,
+  `Service.LoginRecovery`, `Handlers.LoginRecovery` and `ReplaceRecoveryCodes`), and its doc.go
+  and ADR 0002 are the spec of the two step login. The RP id and the origins are required
+  configuration and never come from a request. A finish clears the challenge cookie and uses the
+  challenge up,
   whatever the outcome, and every refused login has one answer. Passkeys work with the cookie
   client only. `passkey/passkeytest` holds the conformance suite, an in memory store and
   `Authenticator`, a software passkey for tests.
