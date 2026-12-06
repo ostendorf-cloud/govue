@@ -132,6 +132,59 @@
 // means no per account limit. A page that checks the same password in other
 // routes uses the same limiter and key, so all of them share one budget.
 //
+// # The two step login
+//
+// Next to the one shot [Service.Login] the package offers a login in two
+// steps, the spec of which is the ADR on the two step login. [Service.LoginPassword]
+// checks the password alone. For an account with a usable second factor it
+// starts no session and returns a token in [PasswordStep.Pending]. The
+// [PendingLogin] behind it lives for [PendingLifetime] in the [PendingStore]
+// of [ServiceConfig.Pending], an in memory store by default, and allows
+// [PendingAttempts] wrong second steps. [Service.LoginTOTP] and
+// [Service.LoginRecovery] finish it with a code, and a passkey finishes it
+// through the passkey package. A pending login is bound to the account and to
+// the hash of the password it was made with, so a password change ends it. A
+// token works once: a wrong code puts the record back under a fresh token with
+// one attempt fewer and the same expiry.
+//
+// An account with no usable second factor gets [ErrNoSecondFactor] and no
+// session, unless [ServiceConfig.AllowPasswordOnly] signs it in on its
+// password. An unconfirmed TOTP secret counts as no second factor, and
+// [ServiceConfig.HasPasskey] tells the service about passkeys.
+//
+// Recovery codes are the way back for a lost device. [ServiceConfig.Recovery]
+// sets the [RecoveryStore], and without it there are no recovery codes and no
+// recovery route. [Service.ReplaceRecoveryCodes] makes a set of
+// [RecoveryCodeCount] codes of 16 base32 characters, shown once, gated on the
+// password. Only hashes are stored, and a new set replaces the old one.
+// [Service.LoginRecovery] uses one code up, ends every session of the account
+// and reports the codes left. Each use is logged at Warn and calls
+// [ServiceConfig.OnRecoveryCodeUsed].
+//
+// The handlers are [Handlers.LoginPassword], [Handlers.LoginTOTP],
+// [Handlers.LoginRecovery] and [Handlers.ReplaceRecoveryCodes], with the
+// bodies [PasswordLoginRequest], [SecondStepRequest] and
+// [RecoveryCodesRequest] and the answers [PasswordStepResult],
+// [RecoveryLoginResult] and [RecoveryCodesResult]. The pending token travels
+// in a cookie, [PendingCookieName], never in a body. It is HttpOnly and
+// SameSite=Strict, and carries the __Host- prefix. [HandlerConfig.AllowPlainHTTP] drops
+// the prefix and the Secure attribute, [PlainPendingCookieName], for
+// development on a loopback address, and is never set in production.
+// A right password of an account with no second factor answers 403
+// [CodeNoSecondFactor]. Every refused second step answers the one 401 of a
+// failed login. The routes need a per client rate limit like the one shot
+// login, and the wrong codes of the TOTP and the recovery step share one
+// budget per account, [SecondFactorKey], on [HandlerConfig.AccountLimiter].
+//
+// The passkey package finishes a pending login without reading the cookie
+// itself. [Handlers.HoldPendingLogin] checks the pending login and puts it
+// back under a fresh token, and returns the account id and a reference to
+// that token. [Handlers.FinishPendingLogin] takes the pending login behind the
+// reference, runs the passkey check as a callback and returns the [Identity],
+// leaving the session to the caller. A failed check costs an attempt like a
+// wrong TOTP code. Neither of the two touches the budget of [SecondFactorKey].
+// None of the two step handlers reads or sets the known device cookie.
+//
 // # Known devices
 //
 // An application often caps all attempts at one login, from any client, to
