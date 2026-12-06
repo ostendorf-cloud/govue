@@ -36,7 +36,12 @@ describe('GovueRecoveryCodes', () => {
     const list = await screen.findByRole('list', { name: 'Recovery codes' })
     const items = list.querySelectorAll('li')
     expect(items).toHaveLength(10)
-    expect(items[0].textContent).toMatch(/^\S{4} \S{4} \S{4} \S{4}$/)
+    // The server sends ABCD-EFGH-IJKL-MNOP, and the page shows that one form.
+    expect(items[0].textContent).toBe('NEWS-ET10-0ABC-DEFG')
+    expect(items[9].textContent).toBe('NEWS-ET10-9ABC-DEFG')
+    for (const item of items) {
+      expect(item.textContent).toMatch(/^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/)
+    }
     expect(server.requests[0].url).toBe('/api/v1/account/recovery-codes')
     expect(server.requests[0].body).toEqual({ password: 'right-password' })
     // The event carries no code.
@@ -52,9 +57,43 @@ describe('GovueRecoveryCodes', () => {
     await user.click(screen.getByRole('button', { name: 'I have saved the codes' }))
 
     expect(screen.queryByRole('list')).not.toBeInTheDocument()
-    expect(document.body.textContent).not.toMatch(/NEWSET/)
+    expect(document.body.textContent).not.toMatch(/NEWS/)
     expect(emitted().done).toHaveLength(1)
     expect(screen.getByLabelText(/^Current password/)).toHaveValue('')
+  })
+
+  it('drops the codes when the component is unmounted', async () => {
+    const user = userEvent.setup()
+    const { unmount } = setup()
+
+    await generate(user)
+    await screen.findByRole('list', { name: 'Recovery codes' })
+    unmount()
+
+    expect(document.body.textContent).not.toMatch(/NEWS/)
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+  })
+
+  it('shows one form for a code sent with spaces or without dashes', async () => {
+    const user = userEvent.setup()
+    const client = createClient({
+      fetch: () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ codes: ['abcd efgh ijkl mnop', 'ABCDEFGHIJKLMNOP'] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        ),
+    })
+    render(GovueRecoveryCodes, { props: { client } })
+
+    await generate(user)
+
+    const items = (await screen.findByRole('list', { name: 'Recovery codes' })).querySelectorAll(
+      'li',
+    )
+    expect(items[0].textContent).toBe('abcd-efgh-ijkl-mnop')
+    expect(items[1].textContent).toBe('ABCD-EFGH-IJKL-MNOP')
   })
 
   it('keeps no code in the address, the storage or an event', async () => {
@@ -64,10 +103,10 @@ describe('GovueRecoveryCodes', () => {
     await generate(user)
     await screen.findByRole('list', { name: 'Recovery codes' })
 
-    expect(server.requests.every((entry) => !entry.url.includes('NEWSET'))).toBe(true)
-    expect(JSON.stringify(emitted())).not.toContain('NEWSET')
-    expect(JSON.stringify({ ...localStorage })).not.toContain('NEWSET')
-    expect(JSON.stringify({ ...sessionStorage })).not.toContain('NEWSET')
+    expect(server.requests.every((entry) => !entry.url.includes('NEWS'))).toBe(true)
+    expect(JSON.stringify(emitted())).not.toContain('NEWS')
+    expect(JSON.stringify({ ...localStorage })).not.toContain('NEWS')
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain('NEWS')
   })
 
   it('says the password is wrong and shows no code', async () => {

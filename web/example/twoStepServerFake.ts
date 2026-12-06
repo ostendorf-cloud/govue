@@ -175,7 +175,9 @@ export class FakeTwoStepServer {
     this.recoveryCodes = Array.from({ length: 10 }, (_, i) =>
       `NEWSET${this.generation}${String(i).padStart(2, '0')}ABCDEFGH`.slice(0, 16),
     )
-    return ok({ codes: [...this.recoveryCodes] })
+    // The real shape of account/recovery.go: four groups of four joined by '-'.
+    // The store holds the plain form, which a login normalises to.
+    return ok({ codes: this.recoveryCodes.map((code) => (code.match(/.{4}/g) ?? []).join('-')) })
   }
 
   private passkeyBegin(): Response {

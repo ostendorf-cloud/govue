@@ -144,6 +144,47 @@ describe('GovueLoginForm steps="two"', () => {
     expect(server.requests.every((entry) => !entry.url.includes('abcd'))).toBe(true)
   })
 
+  it.each([
+    ['the authenticator code', '654321', false],
+    ['a recovery code', 'WXYZ-2345-6723-4567', true],
+  ])(
+    'keeps the password and %s out of the address, the storage and the events',
+    async (_name, secondCode, useRecovery) => {
+      const user = userEvent.setup()
+      const { server, emitted } = setup(
+        {
+          totpCode: '654321',
+          recoveryCodes: ['WXYZ234567234567'],
+        },
+        { recovery: true },
+      )
+
+      await passwordStep(user)
+      if (useRecovery) {
+        await user.click(await screen.findByRole('button', { name: 'Use a recovery code' }))
+        await user.type(screen.getByLabelText(/^Recovery code/), secondCode)
+      } else {
+        await user.type(await screen.findByLabelText(/^Code from/), secondCode)
+      }
+      await user.click(screen.getByRole('button', { name: 'Log in' }))
+      await waitFor(() => expect(emitted().success).toHaveLength(1))
+
+      const secrets = [PASSWORD, secondCode, secondCode.replaceAll('-', '')]
+      for (const secret of secrets) {
+        expect(server.requests.every((entry) => !entry.url.includes(secret))).toBe(true)
+        expect(JSON.stringify(emitted())).not.toContain(secret)
+        expect(JSON.stringify({ ...localStorage })).not.toContain(secret)
+        expect(JSON.stringify({ ...sessionStorage })).not.toContain(secret)
+        expect(document.cookie).not.toContain(secret)
+      }
+      // They travel in the body of the two posts, nowhere else.
+      expect(server.requests.map((entry) => entry.body)).toEqual([
+        { login: 'alice@example.com', password: PASSWORD },
+        { code: secondCode },
+      ])
+    },
+  )
+
   it('offers the recovery code only when the site turned it on', async () => {
     const user = userEvent.setup()
     setup({ recoveryCodes: ['ABCDEFGHJKLMNPQR'] })

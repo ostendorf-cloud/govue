@@ -110,9 +110,12 @@ function confirmSaved(): void {
   emit('done')
 }
 
-/** The code in groups of four, as the person reads and types it. */
+/**
+ * The code in four groups joined by '-', as the server writes it. Dashes and
+ * spaces are stripped first, so the shown form is one whatever the server sends.
+ */
 function grouped(code: string): string {
-  return code.replace(/(.{4})(?=.)/g, '$1 ')
+  return (code.replace(/[-\s]/g, '').match(/.{1,4}/g) ?? []).join('-')
 }
 </script>
 
