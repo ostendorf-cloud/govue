@@ -412,6 +412,13 @@ func (h *Handlers) putChallenge(w http.ResponseWriter, r *http.Request, ceremony
 	if err != nil {
 		return api.Internal(fmt.Errorf("passkey: encode session: %w", err))
 	}
+
+	return h.putChallengeData(w, r, ceremony, accountID, data)
+}
+
+// putChallengeData stores a challenge with data as its ceremony state and
+// sets the cookie.
+func (h *Handlers) putChallengeData(w http.ResponseWriter, r *http.Request, ceremony Ceremony, accountID string, data []byte) error {
 	id, err := newChallengeID()
 	if err != nil {
 		return api.Internal(err)

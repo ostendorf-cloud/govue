@@ -43,6 +43,27 @@ const (
 // maxDisplayNameBytes bounds [Config.RPDisplayName].
 const maxDisplayNameBytes = 128
 
+// SecondStep is what the passkey second step needs from the pending login of
+// the two step login. It is the only way this package reaches a pending
+// login: it never reads the pending cookie and never sees its token.
+//
+// HoldPendingLogin reads the pending login from the request, puts it back
+// unchanged under a fresh token, and returns its account id and ref, an
+// opaque reference the package keeps on the server in the challenge.
+// FinishPendingLogin takes the pending login behind ref, checks it again,
+// calls verify with its account and ends or puts back the pending login by
+// the outcome. Both answer [account.ErrInvalidCredentials], unwrapped, for a
+// pending login that cannot go on, and any other error for a failure.
+// [account.Handlers.HoldPendingLogin] and
+// [account.Handlers.FinishPendingLogin] document the contract.
+type SecondStep interface {
+	HoldPendingLogin(w http.ResponseWriter, r *http.Request) (accountID, ref string, err error)
+	FinishPendingLogin(w http.ResponseWriter, r *http.Request, ref string,
+		verify func(ctx context.Context, id account.Identity) (bool, error)) (account.Identity, error)
+}
+
+var _ SecondStep = (*account.Handlers)(nil)
+
 // Config configures [New]. RPID, RPDisplayName, Origins, Store, StartSession,
 // CurrentAccount and OtherFactors are required.
 type Config struct {
@@ -97,6 +118,13 @@ type Config struct {
 	// secret. Deleting a passkey is refused when it is the last one and this
 	// returns zero. Required.
 	OtherFactors func(ctx context.Context, id account.Identity) (int, error)
+
+	// SecondStep is the pending login of the two step login, for the passkey
+	// second step of [Handlers.SecondFactorBegin] and
+	// [Handlers.SecondFactorFinish]. An *[account.Handlers] implements it, and
+	// an application passes the one it serves the password step with. Nil
+	// turns the passkey second step off: both handlers answer 404.
+	SecondStep SecondStep
 
 	// ChallengeTTL is how long a challenge stays usable. Zero is
 	// [DefaultChallengeTTL]. It has to lie between [MinChallengeTTL] and

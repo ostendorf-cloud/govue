@@ -212,6 +212,16 @@ func (s *Service) takePending(ctx context.Context, token string) (PendingLogin, 
 		return PendingLogin{}, Record{}, ErrInvalidCredentials
 	}
 
+	return s.takePendingKey(ctx, key)
+}
+
+// takePendingKey is takePending by the store key of a token, for a caller
+// that holds the key in place of the token, see [Handlers.HoldPendingLogin].
+func (s *Service) takePendingKey(ctx context.Context, key string) (PendingLogin, Record, error) {
+	if !validPendingKey(key) {
+		return PendingLogin{}, Record{}, ErrInvalidCredentials
+	}
+
 	p, err := s.pending.Take(ctx, key)
 	switch {
 	case err == nil:
