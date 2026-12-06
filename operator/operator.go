@@ -42,6 +42,8 @@
 // ways to the data, and all three escape it for HTML. Inject writes it as JSON
 // into a meta tag for the page script. Fill writes each value into the text of
 // the page through a token, so the page names the operator without a script.
+// The derived tokens EMAIL_HREF and PHONE_HREF are the exception: they write a
+// mailto: or tel: target and belong in a double quoted attribute.
 package operator
 
 import (
