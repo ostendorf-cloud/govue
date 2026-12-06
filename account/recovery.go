@@ -220,8 +220,8 @@ func (s *Service) ReplaceRecoveryCodes(ctx context.Context, id Identity, passwor
 //
 // When ending the sessions fails, the answer is that error, wrapped, with no
 // identity: the caller starts no session. The code stays used, and the failure
-// is logged at Warn. A failure to count the codes left after the use ends the
-// login the same way.
+// is logged at Warn. A failure to count the codes left after the use is logged
+// at Warn and still signs in, with RecoveryCodesLeft -1 for unknown.
 //
 // Every refusal answers [ErrInvalidCredentials], unwrapped, as
 // [Service.LoginTOTP] does. A wrong, empty, malformed, used or foreign code
@@ -278,22 +278,51 @@ func (s *Service) LoginRecovery(ctx context.Context, pending, code string) (Seco
 			slog.String("account_id", rec.ID), slog.Int("recovery_codes_left", left))
 	}
 
-	if s.onRecoveryUsed != nil {
-		known := left
-		if countErr != nil {
-			known = -1
-		}
-		// Detached like EndSessions, so a client that hangs up does not stop
-		// the owner from being told.
-		s.onRecoveryUsed(context.WithoutCancel(ctx), id, known)
+	if countErr != nil {
+		left = -1
 	}
 
-	switch {
-	case endErr != nil:
+	s.notifyRecoveryUsed(ctx, id, left)
+
+	if endErr != nil {
 		return SecondStep{}, fmt.Errorf("account: end sessions after a recovery code: %w", endErr)
-	case countErr != nil:
-		return SecondStep{}, fmt.Errorf("account: count recovery codes: %w", countErr)
 	}
 
 	return SecondStep{Identity: id, RecoveryCodesLeft: left}, nil
+}
+
+// notifyRecoveryUsed calls [ServiceConfig.OnRecoveryCodeUsed] when it is set.
+// The call runs on its own goroutine under the EndSessions timeout, detached
+// from the cancellation of ctx, so a client that hangs up does not stop the
+// owner from being told. notifyRecoveryUsed waits for the call or the timeout,
+// whichever comes first: a callback that hangs costs the login the timeout and
+// keeps its goroutine until it returns. A panic of the callback is recovered
+// and logged at Warn by its Go type, never its value.
+func (s *Service) notifyRecoveryUsed(ctx context.Context, id Identity, left int) {
+	if s.onRecoveryUsed == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.endTimeout)
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			if v := recover(); v != nil {
+				s.logger.LogAttrs(ctx, slog.LevelWarn, "account: OnRecoveryCodeUsed panicked",
+					slog.String("account_id", id.ID), slog.String("panic_type", fmt.Sprintf("%T", v)))
+			}
+		}()
+
+		s.onRecoveryUsed(ctx, id, left)
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		s.logger.LogAttrs(ctx, slog.LevelWarn, "account: OnRecoveryCodeUsed did not return in time",
+			slog.String("account_id", id.ID))
+	}
 }

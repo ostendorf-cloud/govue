@@ -117,9 +117,12 @@ type ServiceConfig struct {
 	// OnRecoveryCodeUsed, when set, is called once for every recovery code
 	// [Service.LoginRecovery] used up, so the product can tell the owner. It
 	// gets the account and the codes left, -1 when counting them failed. It
-	// runs after the sessions were ended or failed to end, with ctx detached
-	// from its cancellation, and before LoginRecovery returns. It must not
-	// block for long and has no way to stop the login.
+	// runs after the sessions were ended or failed to end, and before
+	// LoginRecovery returns. Its ctx is detached from the request's
+	// cancellation and ends after EndSessionsTimeout. LoginRecovery waits for
+	// it at most that long: a callback still running then keeps its goroutine
+	// until it returns. A panic is recovered and logged by its Go type. It has
+	// no way to stop the login.
 	OnRecoveryCodeUsed func(ctx context.Context, id Identity, left int)
 }
 

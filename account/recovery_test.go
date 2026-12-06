@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ostendorf-cloud/govue/account"
 	"github.com/ostendorf-cloud/govue/account/accounttest"
@@ -74,9 +75,21 @@ type recoveryFixture struct {
 
 	mu   sync.Mutex
 	uses []recoveryUse
+
+	// then runs at the end of OnRecoveryCodeUsed when set. Set it before
+	// the login that calls it.
+	then func(ctx context.Context)
 }
 
 func newRecoveryFixture(t *testing.T) *recoveryFixture {
+	t.Helper()
+
+	return newRecoveryFixtureWith(t, nil)
+}
+
+// newRecoveryFixtureWith builds a recovery fixture whose fixture is
+// configured by configure before the service is built.
+func newRecoveryFixtureWith(t *testing.T, configure func(*fixture)) *recoveryFixture {
 	t.Helper()
 
 	r := &recoveryFixture{store: &failingRecovery{MemoryRecoveryStore: accounttest.NewMemoryRecoveryStore()}}
@@ -86,8 +99,15 @@ func newRecoveryFixture(t *testing.T) *recoveryFixture {
 			f.events.add("OnRecoveryCodeUsed " + id.ID)
 
 			r.mu.Lock()
-			defer r.mu.Unlock()
 			r.uses = append(r.uses, recoveryUse{id: id, left: left, canceled: ctx.Err() != nil})
+			r.mu.Unlock()
+
+			if r.then != nil {
+				r.then(ctx)
+			}
+		}
+		if configure != nil {
+			configure(f)
 		}
 	})
 	r.id, _ = r.confirmed(t)
@@ -529,6 +549,8 @@ func TestLoginRecovery_storeFailures(t *testing.T) {
 		wantEnded(t, again, err)
 	})
 
+	// A count that fails after the code was used and the sessions ended
+	// still signs in, with -1 for unknown: the owner's decision.
 	t.Run("count fails", func(t *testing.T) {
 		t.Parallel()
 
@@ -537,8 +559,8 @@ func TestLoginRecovery_storeFailures(t *testing.T) {
 		step := passwordStep(t, r.fixture)
 
 		got, err := r.svc.LoginRecovery(t.Context(), step.Pending, r.codes[0])
-		if !errors.Is(err, errStore) || got != (account.SecondStep{}) {
-			t.Errorf("LoginRecovery = %+v, %v, want the zero value and the store error", got, err)
+		if err != nil || got.Identity != r.id || got.RecoveryCodesLeft != -1 {
+			t.Errorf("LoginRecovery = %+v, %v, want identity %+v with -1 codes left", got, err, r.id)
 		}
 		if n := r.left(t); n != account.RecoveryCodeCount-1 {
 			t.Errorf("the store holds %d codes, want %d: the code must stay used", n, account.RecoveryCodeCount-1)
@@ -546,10 +568,109 @@ func TestLoginRecovery_storeFailures(t *testing.T) {
 		if uses := r.used(); len(uses) != 1 || uses[0].left != -1 {
 			t.Errorf("OnRecoveryCodeUsed calls = %+v, want one with -1 left", uses)
 		}
-		if !strings.Contains(r.logs.String(), "counting the codes left failed") {
+		if !strings.Contains(r.logs.String(), "level=WARN msg=\"account: recovery code used, counting the codes left failed\"") {
 			t.Errorf("the log has no Warn line for the failed count:\n%s", r.logs.String())
 		}
 	})
+
+	// A failed count does not turn a failed EndSessions into a sign in.
+	t.Run("count and end sessions fail", func(t *testing.T) {
+		t.Parallel()
+
+		errEnd := errors.New("fake end sessions failure")
+
+		r := newRecoveryFixture(t)
+		r.store.leftErr = errStore
+		r.endErr = errEnd
+		step := passwordStep(t, r.fixture)
+
+		got, err := r.svc.LoginRecovery(t.Context(), step.Pending, r.codes[0])
+		if !errors.Is(err, errEnd) || got != (account.SecondStep{}) {
+			t.Errorf("LoginRecovery = %+v, %v, want the zero value and the EndSessions error", got, err)
+		}
+	})
+}
+
+// fakePanic is the panic value of a callback. Its text must never reach the
+// log, only its type.
+type fakePanic struct{ text string }
+
+func TestLoginRecovery_callbackPanics(t *testing.T) {
+	t.Parallel()
+
+	const secretText = "fake-panic-value-not-for-the-log"
+
+	r := newRecoveryFixture(t)
+	r.then = func(context.Context) { panic(fakePanic{text: secretText}) }
+	step := passwordStep(t, r.fixture)
+
+	got, err := r.svc.LoginRecovery(t.Context(), step.Pending, r.codes[0])
+	if err != nil || got.Identity != r.id || got.RecoveryCodesLeft != account.RecoveryCodeCount-1 {
+		t.Fatalf("LoginRecovery = %+v, %v, want identity %+v: a panic of the callback must not stop the login", got, err, r.id)
+	}
+
+	logs := r.logs.String()
+	if !strings.Contains(logs, "level=WARN msg=\"account: OnRecoveryCodeUsed panicked\"") ||
+		!strings.Contains(logs, "panic_type=account_test.fakePanic") {
+		t.Errorf("the log has no Warn line with the panic type:\n%s", logs)
+	}
+	wantNoSecretsLogged(t, r.fixture, secretText)
+}
+
+func TestLoginRecovery_callbackHangs(t *testing.T) {
+	t.Parallel()
+
+	// The shortest EndSessionsTimeout NewService accepts.
+	const bound = time.Second
+
+	r := newRecoveryFixtureWith(t, func(f *fixture) { f.endTimeout = bound })
+
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	returned := make(chan struct{})
+	ctxErr := make(chan error, 1)
+	r.then = func(ctx context.Context) {
+		defer close(returned)
+		<-release
+		ctxErr <- ctx.Err()
+	}
+	// The callback goroutine ends before the test does, also on a failure.
+	defer func() {
+		unblock()
+		<-returned
+	}()
+
+	step := passwordStep(t, r.fixture)
+
+	type outcome struct {
+		step account.SecondStep
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		got, err := r.svc.LoginRecovery(t.Context(), step.Pending, r.codes[0])
+		done <- outcome{got, err}
+	}()
+
+	select {
+	case o := <-done:
+		if o.err != nil || o.step.Identity != r.id {
+			t.Errorf("LoginRecovery = %+v, %v, want identity %+v", o.step, o.err, r.id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("LoginRecovery waited for a hung OnRecoveryCodeUsed past its bound")
+	}
+
+	if !strings.Contains(r.logs.String(), "level=WARN msg=\"account: OnRecoveryCodeUsed did not return in time\"") {
+		t.Errorf("the log has no Warn line for the hung callback:\n%s", r.logs.String())
+	}
+
+	// The callback's context ended with the bound.
+	unblock()
+	<-returned
+	if err := <-ctxErr; !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("callback context error = %v, want context.DeadlineExceeded", err)
+	}
 }
 
 func TestLoginRecovery_callbackContextOutlivesTheRequest(t *testing.T) {

@@ -72,8 +72,9 @@ type SecondStep struct {
 	ExpiresAt time.Time
 
 	// RecoveryCodesLeft is how many recovery codes the account holds after a
-	// successful [Service.LoginRecovery], so the form can ask for a new set.
-	// Zero after every other step.
+	// successful [Service.LoginRecovery], so the form can ask for a new set,
+	// and -1 when counting them failed, for unknown. Zero after every other
+	// step.
 	RecoveryCodesLeft int
 }
 
