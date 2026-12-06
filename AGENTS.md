@@ -326,8 +326,9 @@ repeated here.
   from the pending cookie, and the step has no `KnownDevices` memory and takes no
   `SecondFactorKey` budget. `account` also has recovery codes (`ServiceConfig.Recovery`,
   `Service.LoginRecovery`, `Handlers.LoginRecovery` and `ReplaceRecoveryCodes`), and its doc.go
-  and ADR 0002 are the spec of the two step login. The RP id and the origins are required configuration and
-  never come from a request. A finish clears the challenge cookie and uses the challenge up,
+  and ADR 0002 are the spec of the two step login. The RP id and the origins are required
+  configuration and never come from a request. A finish clears the challenge cookie and uses the
+  challenge up,
   whatever the outcome, and every refused login has one answer. Passkeys work with the cookie
   client only. `passkey/passkeytest` holds the conformance suite, an in memory store and
   `Authenticator`, a software passkey for tests.
