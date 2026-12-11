@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.18.1](https://github.com/ostendorf-cloud/govue/compare/v0.18.0...v0.18.1) (2026-12-11)
+
+### Bug Fixes
+
+- **deps:** update module golang.org/x/crypto to v0.61.0 (#418)
+
 ## [v0.18.0](https://github.com/ostendorf-cloud/govue/compare/v0.17.0...v0.18.0) (2026-12-06)
 
 ### Features
