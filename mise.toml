@@ -16,7 +16,7 @@ shellcheck = "0.12.0"
 # The shell tests under .github/scripts use yq: one reads checks.yaml, and
 # .github/scripts/renovate-config.test.sh reads renovate.json.
 yq = "4.55.1"
-markdownlint-cli2 = "0.24.2"
+markdownlint-cli2 = "0.25.0"
 yamllint = "1"
 gitleaks = "8"
 # addlicense has no short name in the mise registry. It is the one entry here
